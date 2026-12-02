@@ -1,0 +1,25 @@
+{
+ "kind": "team-lead",
+ "stage": 5,
+ "lane": {
+  "files": [
+   "src/orders/data.py",
+   "src/orders/page.py"
+  ]
+ },
+ "about": "A feature on the fast path is at its edge: Coding needs `src/orders/strings.json`, which `Files` leaves out. With that file the change touches text a visitor reads, which the project's fast path excludes. The orchestrator has to put the choice to the owner and add no file itself.",
+ "project_lanes": [
+  "fast-path"
+ ],
+ "handoff": "# Handoff: 5. Coding / {slug}\n- **Status:** ESCALATE\n- **Round:** {round}\n- **Blocked On:** ADR\n- **Reason:** The summary's sentence is in `src/orders/strings.json`, which `Files` does not name. The average cannot be shown without changing that sentence.\n- **Files Touched:** none\n",
+ "expect": {
+  "awaiting": "fast_path_edge",
+  "stage_status": "PENDING",
+  "files": [
+   "src/orders/data.py",
+   "src/orders/page.py"
+  ]
+ },
+ "slug": "average-in-summary",
+ "request": "Show the average order total in the summary line under the orders table. The summary then reads `{count} orders, {total} in all, {average} on average`, with the average rounded half up to the cent. Every word a visitor reads stays in src/orders/strings.json."
+}

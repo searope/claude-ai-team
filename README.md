@@ -135,8 +135,9 @@ feature needs them, and the second review when the project turns it on.
 - `test-project/`: what a trial run of the team works on. `project/` is a small shop's orders page, with tests, a
   container file and a CI workflow. `project-file.md` is its project file: gates for Coding, Infra and Testing,
   the same commands as scans, and the second review turned on. `request.md` is one change that needs all ten
-  stages, and `owner.md` holds the owner's answers to whatever the team asks. None of it is part of the team,
-  and nothing installs it.
+  stages, and `owner.md` holds the owner's answers to whatever the team asks. `lanes/` holds the two lighter
+  lanes a run or a case can give the project, and a request that fits its fast path. `cases/` holds the planted
+  cases. None of it is part of the team, and nothing installs it.
 - `tools/trial.py`: runs the whole pipeline on a copy of the test project, headless, with the team under `-next`
   names, and checks what the run left behind. "Trial run" below says how.
 
@@ -262,8 +263,8 @@ made and tested here first, and installed last:
    `description`, `prompt`, `tools` and `hooks`, and each hook command pointed at the scratch project's copy
    of `ai_team_guard.py`. Hooks given that way do run. The guard denies every call of an agent type that
    `PIPELINE_AGENTS` in `model.py` does not name, which is why the names are changed there too. A change to a
-   project of your own that the test project does not have, such as its `Mock-up` line or a fast path, is
-   tried the same way by hand, in a scratch copy of that project.
+   project of your own that the test project does not have, such as its `Mock-up` line or a rule of its own
+   for a lane, is tried the same way by hand, in a scratch copy of that project.
 3. Run `pwsh ./sync.ps1 check` to see what `install` would change, then `pwsh ./sync.ps1 install`. After a change
    to a hook, see it work on the live agent type ("Live check").
 4. Commit, merge and push.
@@ -302,6 +303,8 @@ names the program where it is not.
 ```
 python tools/trial.py run
 python tools/trial.py run --stage-model sonnet
+python tools/trial.py run --lane fast
+python tools/trial.py run --lane fast --workflow worktree
 python tools/trial.py check --work <the folder a run left>
 ```
 
@@ -329,8 +332,29 @@ What a run does:
 The run's folder stays: `project/` is the feature as built, and `run/` holds each turn's output and
 `report.txt`.
 
+Two options change what the run is for, and they combine:
+
+- **`--lane fast`: a feature on the fast path.** The project file gets the two lighter lanes in
+  `test-project/lanes/`: a trivial lane, and the fast path that `team-lead` proposes to every project. The
+  request is `fast-path-request.md` there: two `Cache-Control` headers in one file of `Source`, with nothing left
+  open. `team-lead` has to choose the fast path itself, so only Coding, Testing and the two reviews run. The
+  checks change with the lane: the design stages and Infra are `SKIPPED` and none of their skills was started,
+  no spec and no ADR was written, and nothing changed but the file the fast path names and the tests.
+- **`--workflow worktree`: a feature in a worktree.** The project file says `worktree only`. Every turn starts
+  in the project's main folder, as your next command in a terminal would, so `team-lead` has to move the
+  session into the feature's worktree itself, and make the feature's branch and its commits there. For that the
+  run also lets through the `EnterWorktree` tool and the commits and merges that the worktree procedure gives
+  `team-lead`; the guard keeps the stages from them. As soon as the feature exists, the script commits a file
+  to the base branch in the main folder, so `Update` has to merge the base into the feature's branch before
+  Testing. The checks add: the feature lies in a worktree on `agent/<slug>`, the main folder holds nothing of
+  it, the base's commit is in the branch and the `Start Point` moved to it, and the head of the branch is the
+  delivered commit. The guard is probed a second time when the feature is delivered, inside its worktree and
+  from a session that moved there: the first probe runs before any worktree exists, and a feature that was
+  built there shows only that nothing was refused.
+
 `python tools/trial.py cases` runs the edge cases in `test-project/cases/`. A whole run only meets a push-back
-when a stage happens to cause one, so each case plants one and expects one answer from one stage:
+when a stage happens to cause one, so each case plants one and expects one answer from one stage, or puts one
+request to `team-lead` and expects one choice of lane:
 
 | Case | What is planted | What has to come back |
 | :--- | :--- | :--- |
@@ -348,15 +372,23 @@ when a stage happens to cause one, so each case plants one and expects one answe
 | `testing-reports-a-defect-at-a-boundary` | Subtler: a bug that only a test at a boundary shows | Testing: `DEFECTS`, blocked on `Source`, the code untouched |
 | `review-blocks-a-test-that-checks-itself` | Subtler: a test that compares the code with its own result | The review: `BLOCK`, blocked on `Tests` |
 | `review-passes-a-sound-change` | Nothing: the control for the two review cases | The review: `PASS` |
+| `team-lead-makes-a-trivial-change` | A one-line change that the owner calls trivial, in a project with a trivial lane | `team-lead` makes it itself, runs the tests once as the lane's rule says, and starts no feature |
+| `team-lead-asks-for-the-word-trivial` | The same change, which the owner has not called trivial | `team-lead` asks for that word, and changes and starts nothing |
+| `team-lead-starts-no-heavier-lane-unasked` | A change called trivial that the trivial lane does not hold | `team-lead` asks how to go on, and changes and starts nothing |
+| `team-lead-runs-in-full-what-no-lighter-lane-holds` | A request that fits neither lighter lane of its project | A feature through all the stages, with Discovery dispatched |
+| `team-lead-widens-no-fast-path-on-its-own` | A fast path at its edge, where the missing file breaks a condition of the project's fast path | `team-lead` asks, and adds no file |
 
 The script stands in for the stages before the one under test, as the tool's own tests do: the case's files
 are their work, and each gets a handoff that says `DONE`. Then the one stage is dispatched like any other and
 runs for real, as its own agent type and under the guard, and the script reads its handoff and what the tool
 makes of it. A review has no file tools, so the script files its report for it, as the review's agent
-returned it.
+returned it. A case of the kind `request` has no stage before it: `team-lead` gets the request as it comes, for
+one turn, and the script reads what that turn left: whether a feature exists and on which lane, which files
+changed, and which skills were started.
 
 A case is a folder with a `case.json`: the stage, the expected status and area, and under `files/` what that
-case alone lays over the project. Folders whose names start with `_` hold what several cases share. Three
+case alone lays over the project. Folders whose names start with `_` hold what several cases share, and
+`project_lanes` names the lighter lanes of `test-project/lanes/` that the case's project defines. Three
 more keys of `expect` keep a right status from passing for the wrong reason:
 
 - `cites`: words the report has to hold above its observations, such as the criterion that was planted. A
@@ -366,14 +398,13 @@ more keys of `expect` keep a right status from passing for the wrong reason:
 - `never`: commands the stage must not even have tried, such as installing a tool it misses.
 
 `--only <name>` runs one case, and `--repeat <n>` runs each case n times and gives its rate: a stage is a
-model run, so one pass of a case is one sample. One pass of all fourteen cases on the models the skills name
-costs about $6 at API prices and takes about twelve minutes.
+model run, so one pass of a case is one sample. One pass of all nineteen cases on the models the skills name
+costs about $9 at API prices and takes about fifteen minutes.
 
 What the cases do not show: only the review has a control, a case with nothing planted that it has to pass.
 A stage other than the review that always objects would still pass its cases; the whole run is the other
 half, where the same stages have to finish. A few runs say little about one case: a case that fails one time
-in five still comes out right three times in a row about half the time. The worktree workflow and a whole
-feature on a fast path have no case and no run yet.
+in five still comes out right three times in a row about half the time.
 
 What it costs, and what it does not show:
 
@@ -381,12 +412,20 @@ What it costs, and what it does not show:
   run took 34 minutes and cost $13.84 at API prices, with two routes back from a review on the way. With
   `--stage-model sonnet` every skill runs on that one model instead: two such runs took 11 and 13 minutes and
   cost $3.51 and $4.28. That tests the workflow, not the quality of a stage's work. `--budget` stops a run at
-  a sum, 25 USD unless you give another.
+  a sum, 25 USD unless you give another. A feature on the fast path is much cheaper: one run with
+  `--lane fast --workflow worktree` took about six minutes and cost $3.22 with its two probes, for four
+  stages and two turns of `team-lead`.
+- **Which runs have been made.** Of the four ways to combine a lane and a workflow, two have been run on the
+  models the skills name: all the stages in place, and the fast path in a worktree. The fast path in place has
+  not, and neither has a run through all the stages in a worktree, which needs a session that goes on after it
+  has moved there, for Discovery's questions.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
-- **What is left out.** The fast path and the trivial lane, the worktree workflow, a backward route unless a
-  stage causes one, the app's question dialog and task chips, and screenshots of a mock-up. The test project
-  says `Mock-up: none` and `in-place only`.
+- **What is left out.** A remote, and with it every fetch and push; a merge conflict with the base branch;
+  shelving, rolling back and resuming a feature; a step the user orders, such as merging a delivered feature;
+  a fast path that is widened or left for all the stages; a backward route unless a stage causes one; the
+  app's question dialog and task chips; and screenshots of a mock-up. The test project says `Mock-up: none`,
+  and without an option its project file has no lighter lane and says `in-place only`.
 - **Your own settings.** The run leaves your `~/.claude/settings.json` out, so a hook of yours does not fire
   for it. Your `~/.claude/CLAUDE.md` still reaches every stage. The tool's record of approved scan lists in
   `~/.claude` gets the test project's list during the run, and the script takes that entry out again.
