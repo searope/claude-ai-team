@@ -560,13 +560,13 @@ class BaseMove(threading.Thread):
     base branch in the main folder: the base has moved, so the worktree workflow's Update has to merge it
     into the feature's branch before Testing runs. What was committed goes to run/base-move.json."""
 
-    def __init__(self, work: Work) -> None:
+    def __init__(self, work: Work, every: float = 2.0) -> None:
         super().__init__(daemon=True)
-        self.work, self.over = work, threading.Event()
+        self.work, self.every, self.over = work, every, threading.Event()
 
     def run(self) -> None:
         failed = 0
-        while not self.over.wait(2.0):
+        while not self.over.wait(self.every):
             root = self.work.feature_root()
             if root == self.work.project or not ledgers(root):
                 continue

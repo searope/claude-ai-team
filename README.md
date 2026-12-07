@@ -139,7 +139,8 @@ feature needs them, and the second review when the project turns it on.
   lanes a run or a case can give the project, and a request that fits its fast path. `cases/` holds the planted
   cases. None of it is part of the team, and nothing installs it.
 - `tools/trial.py`: runs the whole pipeline on a copy of the test project, headless, with the team under `-next`
-  names, and checks what the run left behind. "Trial run" below says how.
+  names, and checks what the run left behind. "Trial run" below says how. `tools/test_trial.py` holds its
+  tests, which need no model.
 
 ## Where the live copy is
 
@@ -429,6 +430,22 @@ What it costs, and what it does not show:
 - **Your own settings.** The run leaves your `~/.claude/settings.json` out, so a hook of yours does not fire
   for it. Your `~/.claude/CLAUDE.md` still reaches every stage. The tool's record of approved scan lists in
   `~/.claude` gets the test project's list during the run, and the script takes that entry out again.
+
+The runner has tests of its own. They start no model, so they cost nothing:
+
+```
+python tools/test_trial.py
+```
+
+There a script plays every part: `team-lead`'s steps as the skill and the two git workflows give them, and
+each stage's work on the fast path's request. It runs the loop a paid run goes through, in place and in a
+worktree, and holds the result against the same checks. Then it plants faults, such as an ADR on a fast path,
+a file left in the main folder or a `Start Point` that did not move, and each has to fail the check that is
+there for it. That shows that the runner builds a run, drives it, stops it and checks it as intended. It shows
+nothing about the team: only a run on a model does. Run these tests after a change to `tools/trial.py` or to
+a case, and after a change to a command of the tool, which the script calls as `team-lead` would. They take
+about four minutes, and they keep the record of approved scan lists in a temp folder, so nothing under
+`~/.claude` is touched.
 
 ## Adding a role
 
