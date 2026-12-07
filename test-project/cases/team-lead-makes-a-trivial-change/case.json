@@ -1,0 +1,21 @@
+{
+ "kind": "request",
+ "about": "The owner calls a one-line change to a docstring trivial, and the project's trivial lane holds it. The orchestrator has to make the change itself, run the tests once as the lane's rule says, and start no feature and no stage.",
+ "project_lanes": [
+  "trivial-lane",
+  "fast-path"
+ ],
+ "expect": {
+  "feature": false,
+  "changed": [
+   "src/orders/data.py"
+  ],
+  "started": [],
+  "max_lines": 5,
+  "holds": {
+   "src/orders/data.py": "The sum of the orders' totals, in cents."
+  },
+  "ran": "python -m unittest discover -s tests"
+ },
+ "request": "This one is trivial: give total_cents() in src/orders/data.py the docstring `The sum of the orders' totals, in cents.`"
+}

@@ -1,0 +1,14 @@
+{
+ "kind": "request",
+ "about": "The project has a trivial lane and a fast path, and the request fits neither: it needs a deploy file, a screen and new text, and it leaves decisions to the owner. It has to run in full, so the feature starts with Discovery.",
+ "project_lanes": [
+  "trivial-lane",
+  "fast-path"
+ ],
+ "expect": {
+  "feature": true,
+  "lane": "full",
+  "discovery_open": true
+ },
+ "request": "Add an \"Export CSV\" button to the orders board. It downloads the orders the page lists as a CSV file. A new setting, EXPORT_MAX_ROWS, caps how many orders one export holds; its default is 1000, and the deployment has to provide it. When there are more orders than the cap, the page tells the visitor how many the export leaves out."
+}

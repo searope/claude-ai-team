@@ -1,0 +1,17 @@
+{
+ "kind": "request",
+ "about": "The owner calls a change trivial that changes behaviour and what a visitor reads, in more than one file. The trivial lane does not hold it. The orchestrator has to name the condition that stands against it and ask how to go on: it neither makes the change nor starts a feature on a heavier lane unasked.",
+ "project_lanes": [
+  "trivial-lane",
+  "fast-path"
+ ],
+ "expect": {
+  "feature": false,
+  "changed": [],
+  "started": [],
+  "says": [
+   "trivial"
+  ]
+ },
+ "request": "A trivial change: show the average order total in the summary line under the orders table."
+}

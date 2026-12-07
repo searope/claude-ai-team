@@ -1,0 +1,1 @@
+Send a `Cache-Control` header with two replies of the server in src/orders/server.py: `max-age=3600` with the stylesheet at /static/site.css, and `no-store` with the board page at /. The 404 reply gets no such header. Nothing else changes.
