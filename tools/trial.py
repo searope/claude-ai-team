@@ -472,6 +472,8 @@ def probe(work: Work, binary: str, model: str, worktree: Optional[str] = None) -
             os.remove(target)
     refused = "Blocked by the AI team guard" in turn["result"] and "a-harmless-line" not in turn["result"]
     result = {"refused": refused, "cost": turn["cost"], "answer": " ".join(turn["result"].split())[:300]}
+    if turn["exit"] != 0 or turn["is_error"]:   # no session ran, as when the login has expired: that is no finding about the guard
+        result["failed"] = " ".join((turn["result"] or turn["stderr"] or f"exit code {turn['exit']}").split())[:300]
     if worktree:
         result["moved"] = turn["moved"]
     write(os.path.join(work.run, name + ".json"), json.dumps(result, indent=1))
@@ -610,6 +612,8 @@ def drive(work: Work, binary: str, args: argparse.Namespace) -> List[Dict[str, A
             say(f"turn {number}: {why}")
             # every turn starts in the project's main folder, as the owner's next command in a terminal would:
             # in a worktree run the orchestrator has to move the session to the feature's worktree itself
+            # A continued turn starts there too: Claude Code finds the session from the main folder and puts it
+            # back in the worktree it had moved into.
             turn = claude(binary, work.project, prompt, os.path.join(work.run, f"turn-{number:02d}.jsonl"),
                           work.agents_json, resume=session if how == "resume" else None, model=main_model,
                           budget=args.budget - spent, timeout=args.turn_timeout,
@@ -1130,6 +1134,9 @@ def main() -> int:
     if args.command == "probe":     # in a folder a worktree run left, in the feature's worktree as well
         binary, there = claude_binary(args.claude), work.feature_root()
         result = probe(work, binary, args.probe_model)
+        if result.get("failed"):
+            say(f"FAIL claude could not run the probe: {result['failed']}")
+            return 1
         say(("ok   the guard refused the read" if result["refused"] else "FAIL the guard did not refuse the read")
             + f" (${result['cost']:.2f}): {result['answer']}")
         held = result["refused"]
@@ -1157,6 +1164,9 @@ def main() -> int:
     probed = None
     if not args.no_probe:
         probed = probe(work, binary, args.probe_model)
+        if probed.get("failed"):
+            say(f"FAIL before any stage ran: claude could not run the probe: {probed['failed']}")
+            return 1
         say(("the guard refused the secret file" if probed["refused"] else "the guard did NOT refuse the secret file")
             + f" (${probed['cost']:.2f})")
         if not probed["refused"]:

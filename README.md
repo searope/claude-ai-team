@@ -416,10 +416,12 @@ What it costs, and what it does not show:
   a sum, 25 USD unless you give another. A feature on the fast path is much cheaper: one run with
   `--lane fast --workflow worktree` took about six minutes and cost $3.22 with its two probes, for four
   stages and two turns of `team-lead`.
-- **Which runs have been made.** Of the four ways to combine a lane and a workflow, two have been run on the
-  models the skills name: all the stages in place, and the fast path in a worktree. The fast path in place has
-  not, and neither has a run through all the stages in a worktree, which needs a session that goes on after it
-  has moved there, for Discovery's questions.
+- **Which runs have been made.** Of the four ways to combine a lane and a workflow, three have been run on the
+  models the skills name: all the stages in place, all the stages in a worktree, and the fast path in a
+  worktree. The run through all the stages in a worktree took 25 minutes and cost $11.78 with its two probes,
+  with one route back from Testing on the way. There the turn that answers Discovery's questions continues a
+  session that has moved into the worktree: it is continued from the main folder, and Claude Code puts it back
+  in the worktree. The fast path in place has not been run.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
 - **What is left out.** A remote, and with it every fetch and push; a merge conflict with the base branch;
