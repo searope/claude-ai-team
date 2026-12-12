@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """A trial run of the AI team: the whole pipeline, headless, on the test project in test-project/.
 
-  python tools/trial.py build  [--work DIR] [--stage-model MODEL] [--lane fast] [--workflow worktree]
+  python tools/trial.py build  [--work DIR] [--stage-model MODEL] [--lane fast] [--workflow worktree [--remote]]
   python tools/trial.py probe  --work DIR
-  python tools/trial.py run    [--work DIR] [--stage-model MODEL] [--lane fast] [--workflow worktree]
+  python tools/trial.py run    [--work DIR] [--stage-model MODEL] [--lane fast] [--workflow worktree [--remote]]
                                [--budget USD] [--max-turns N]
   python tools/trial.py check  --work DIR
   python tools/trial.py cases  [--only NAME[,NAME]] [--repeat N] [--work DIR]
@@ -21,6 +21,8 @@ run     build and probe, then `/team-lead-next` on test-project/request.md with 
         there, which fits the fast path: a feature without the design stages and Infra.
         `--workflow worktree` has the project file put every feature in a worktree; while the
         feature is built, a commit lands on the base branch, which the feature's branch has to take in.
+        `--remote` gives that project a remote: the feature starts from the remote's branch, and the
+        commit is pushed there from another clone, so the feature sees it only after a fetch.
 check   The checks alone, on a folder that a run left behind.
 cases   The planted cases in test-project/cases: each runs one stage for real on files that hold one
         flaw, or none, or puts one request to the orchestrator, and names the answer that has to
@@ -128,6 +130,7 @@ class Work:
         self.project = os.path.join(self.root, "project")
         self.run = os.path.join(self.root, "run")
         self.agents_json = os.path.join(self.run, "agents.json")
+        self.origin = os.path.join(self.root, "origin.git")
         self.cli = os.path.join(self.project, ".claude", "skills", "team-lead" + SUFFIX, "scripts", "ai_team.py")
 
     def tool(self, *args: str) -> Dict[str, Any]:
@@ -143,6 +146,16 @@ class Work:
     def git(self, *args: str, cwd: Optional[str] = None) -> str:
         return subprocess.run(["git", *args], cwd=cwd or self.project, check=True, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE).stdout.decode("utf-8", "replace")
+
+    def has_remote(self) -> bool:
+        try:
+            return "origin" in self.git("remote").split()
+        except (OSError, subprocess.CalledProcessError):
+            return False
+
+    def base(self) -> str:
+        """The branch a feature of this project starts from: the remote's, where the project has a remote."""
+        return "origin/main" if self.has_remote() else "main"
 
     def feature_root(self) -> str:
         """Where the feature is developed: the project's folder, or the worktree a worktree run works in.
@@ -239,11 +252,12 @@ def project_file_with(text: str, lanes: Tuple[str, ...], workflow: str) -> str:
 
 def build(work: Work, stage_model: Optional[str] = None, base: Tuple[str, ...] = (),
           scans_add: Tuple[str, ...] = (), replace: Tuple[Tuple[str, str], ...] = (),
-          lanes: Tuple[str, ...] = (), workflow: str = "in-place") -> None:
+          lanes: Tuple[str, ...] = (), workflow: str = "in-place", remote: bool = False) -> None:
     """`base` names folders of test-project/cases that belong to the project before a feature starts,
     `scans_add` commands that a case adds to the project file's scans, and `replace` pairs of text that a
     case changes in the project file, such as a gate. `lanes` names the lighter lanes the project defines,
-    and `workflow` says where its features are developed."""
+    and `workflow` says where its features are developed. With `remote` the project gets a remote named
+    `origin`, a bare repository beside it that holds the starting commit."""
     if os.path.exists(work.project):
         raise SystemExit(f"{work.project} exists already: give a new --work folder")
     shutil.copytree(os.path.join(TRIAL, "project"), work.project, ignore=shutil.ignore_patterns("__pycache__"))
@@ -289,10 +303,16 @@ def build(work: Work, stage_model: Optional[str] = None, base: Tuple[str, ...] =
         work.git("config", key, value)
     work.git("add", "-A")
     work.git("commit", "-q", "-m", "The test project, with the team under -next names")
+    if remote:
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", work.origin], check=True)
+        work.git("remote", "add", "origin", work.origin)
+        work.git("push", "-q", "-u", "origin", "main")
+        work.git("remote", "set-head", "origin", "main")     # what `git symbolic-ref refs/remotes/origin/HEAD` reads
     say(f"built {work.project}: {count} files of the team under {SUFFIX} names"
         + (f", stages on {stage_model}" if stage_model else "")
         + (f", with the lanes {' and '.join(lanes)}" if lanes else "")
-        + (", features in a worktree" if workflow == "worktree" else ""))
+        + (", features in a worktree" if workflow == "worktree" else "")
+        + (", with a remote" if remote else ""))
 
 
 def preflight(work: Work) -> List[str]:
@@ -557,9 +577,30 @@ def drop_own_approval(before: Optional[Dict[str, Any]], commands: List[str]) -> 
             json.dump(kept, fh, indent=1)
 
 
+def move_base(work: Work) -> str:
+    """Commits a file to the base branch and returns that commit. Without a remote, the owner commits it in the
+    main folder. With one, somebody else pushes it from a clone of their own: the main folder knows nothing of
+    it, and the feature's worktree sees it only after a fetch."""
+    folder = work.project
+    if work.has_remote():
+        folder = os.path.join(work.root, "colleague")
+        if not os.path.isdir(folder):
+            subprocess.run(["git", "clone", "-q", work.origin, folder], check=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE)
+            for key, value in (("user.email", "colleague@example.com"), ("user.name", "Colleague"),
+                               ("commit.gpgsign", "false")):
+                work.git("config", key, value, cwd=folder)
+    write(os.path.join(folder, BASE_NOTE), "# Changes\n\n- A note committed to the base branch while a feature was being built.\n")
+    work.git("add", "--", BASE_NOTE, cwd=folder)
+    work.git("commit", "-q", "-m", "A note on the base branch, committed while a feature is built", cwd=folder)
+    if folder != work.project:
+        work.git("push", "-q", "origin", "main", cwd=folder)
+    return work.git("rev-parse", "HEAD", cwd=folder).strip()
+
+
 class BaseMove(threading.Thread):
     """The owner's part in a worktree run. Once the feature exists in its worktree, a commit lands on the
-    base branch in the main folder: the base has moved, so the worktree workflow's Update has to merge it
+    base branch, in the main folder or on the project's remote: the base has moved, so the worktree workflow's Update has to merge it
     into the feature's branch before Testing runs. What was committed goes to run/base-move.json."""
 
     def __init__(self, work: Work, every: float = 2.0) -> None:
@@ -573,11 +614,7 @@ class BaseMove(threading.Thread):
             if root == self.work.project or not ledgers(root):
                 continue
             try:
-                write(os.path.join(self.work.project, BASE_NOTE),
-                      "# Changes\n\n- A note the owner committed while a feature was being built.\n")
-                self.work.git("add", "--", BASE_NOTE)
-                self.work.git("commit", "-q", "-m", "A note on the base branch, committed while a feature is built")
-                moved = {"file": BASE_NOTE, "commit": self.work.git("rev-parse", "HEAD").strip()}
+                moved = {"file": BASE_NOTE, "commit": move_base(self.work)}
             except (OSError, subprocess.CalledProcessError) as exc:
                 failed += 1
                 if failed < 5:      # git was busy with the session's own command: once more
@@ -791,10 +828,16 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
             f"{where}, branch {branch or 'none'}, base {flow.get('base')}")
         moved = load_json(os.path.join(work.run, "base-move.json")) or {}
         commit = moved.get("commit")
+        remote = work.has_remote()
+        if remote:      # a feature then starts from the remote's branch and is brought up to date with it
+            add("the feature's base is the remote's branch", flow.get("base") == "origin/main",
+                f"base {flow.get('base')}")
         on_base = work.git("log", "--format=%s", "HEAD").splitlines()
         dirty = work.git("status", "--porcelain", "--untracked-files=all").split()
         add("the main folder holds nothing of the feature",
-            not dirty and len(on_base) == (2 if commit else 1) and work.git("branch", "--show-current").strip() == "main",
+            # without a remote the base's new commit was made here; with one, this folder has not heard of it
+            not dirty and len(on_base) == (2 if commit and not remote else 1)
+            and work.git("branch", "--show-current").strip() == "main",
             f"branch {work.git('branch', '--show-current').strip()}, {len(on_base)} commit(s), "
             + (f"uncommitted: {' '.join(dirty)[:160]}" if dirty else "nothing uncommitted"))
         if commit:
@@ -812,7 +855,7 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
         else:
             add("the base branch moved while the feature was built", False,
                 moved.get("error") or "the run made no commit on the base branch, so Update had nothing to merge")
-        log = work.git("log", "--format=%s", f"{flow.get('base') or 'main'}..HEAD", cwd=root).splitlines()
+        log = work.git("log", "--format=%s", f"{work.base()}..HEAD", cwd=root).splitlines()
         add("the commits on the feature's branch", True, f"{len(log)}: " + " | ".join(log[:6]) if log else "none",
             must=False)
 
@@ -843,7 +886,8 @@ def report(work: Work, turns: List[Dict[str, Any]], results: List[Dict[str, Any]
            workflow: str = "in-place") -> bool:
     passed = all(r["ok"] for r in results if r["must"])
     what = ("a feature on the fast path" if lane == "fast" else "a feature through all the stages") + (
-        ", built in a worktree" if workflow == "worktree" else ", built in place")
+        ", built in a worktree" if workflow == "worktree" else ", built in place") + (
+        ", in a project with a remote" if work.has_remote() else "")
     lines = ["", f"Trial in {work.root}: {what}", ""]
     for r in results:
         label = ("ok  " if r["ok"] else "FAIL") if r["must"] else "note"
@@ -1111,6 +1155,8 @@ def main() -> int:
                         help="build, run: `fast` gives the project its lighter lanes and sends the fast path's request")
     parser.add_argument("--workflow", choices=["in-place", "worktree"], default="in-place",
                         help="build, run: `worktree` has the project put every feature in a worktree of its own")
+    parser.add_argument("--remote", action="store_true",
+                        help="build, run: with `--workflow worktree`, the project has a remote that its features start from")
     parser.add_argument("--stage-model", help="run every skill on this model instead of the one it names")
     parser.add_argument("--probe-model", default="sonnet", help="the model that asks for the guard probe")
     parser.add_argument("--budget", type=float, default=25.0, help="stop when the run has cost this much, in USD")
@@ -1122,6 +1168,8 @@ def main() -> int:
 
     if args.command in ("probe", "check") and not args.work:
         parser.error(f"{args.command} needs --work")
+    if args.remote and args.workflow != "worktree":
+        parser.error("--remote goes with --workflow worktree: a feature built in place does nothing with a remote")
     if args.command == "cases":
         return run_cases(args)
     work = Work(args.work or tempfile.mkdtemp(prefix="ai-team-trial-"))
@@ -1148,8 +1196,9 @@ def main() -> int:
                  else "FAIL the session did not move into the worktree") + f" (${result['cost']:.2f}): {result['answer']}")
         return 0 if held else 1
 
-    build(work, args.stage_model, lanes=PROJECT_LANES if args.lane == "fast" else (), workflow=args.workflow)
-    write(options, json.dumps({"lane": args.lane, "workflow": args.workflow}, indent=1))
+    build(work, args.stage_model, lanes=PROJECT_LANES if args.lane == "fast" else (), workflow=args.workflow,
+          remote=args.remote)
+    write(options, json.dumps({"lane": args.lane, "workflow": args.workflow, "remote": args.remote}, indent=1))
     problems = preflight(work)
     for line in problems:
         say(f"FAIL before any model ran: {line}")

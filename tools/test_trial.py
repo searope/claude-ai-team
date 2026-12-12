@@ -115,10 +115,11 @@ def hand_off(root: str, dispatch: dict, round_: int) -> None:
 
 # --- team-lead's part, as the skill and the git workflows give it --------------------------------
 
-def start(work: trial.Work, lane: str = "fast", workflow: str = "in-place", request: str = REQUEST) -> dict:
+def start(work: trial.Work, lane: str = "fast", workflow: str = "in-place", request: str = REQUEST,
+          base: str = "") -> dict:
     """`ai_team new`, in the folder the feature is developed in."""
     root = work.feature_root()
-    extra = ["--base", "main"] if workflow == "worktree" else []
+    extra = ["--base", base or work.base()] if workflow == "worktree" else []
     if lane == "fast":
         extra += ["--lane", "fast", "--files", ",".join(FILES), "--lane-reason", "one file in Source"]
     return work.tool("new", SLUG, "--request", request, "--short", "Cache-Control headers", "--workflow", workflow,
@@ -128,20 +129,24 @@ def start(work: trial.Work, lane: str = "fast", workflow: str = "in-place", requ
 def enter_worktree(work: trial.Work) -> str:
     """What EnterWorktree does, then `Start` of the worktree workflow up to the feature's branch."""
     tree = os.path.join(work.project, ".claude", "worktrees", SLUG)
-    git(work.project, "worktree", "add", "-q", "-b", "worktree-" + SLUG, tree)
+    git(work.project, "worktree", "add", "-q", "-b", "worktree-" + SLUG, tree,
+        *(["origin/main"] if work.has_remote() else []))
     git(tree, "switch", "-q", "-c", "agent/" + SLUG)
     return tree
 
 
-def update(work: trial.Work, move_start_point: bool = True) -> dict:
-    """`Update` of the worktree workflow: commit the work so far, merge the base, tell the tool."""
-    tree, extra = work.feature_root(), []
-    if git(tree, "rev-list", "--count", "HEAD..main") != "0":
+def update(work: trial.Work, move_start_point: bool = True, fetch: bool = True) -> dict:
+    """`Update` of the worktree workflow: fetch where there is a remote, commit the work so far, merge the
+    base, tell the tool."""
+    tree, extra, base = work.feature_root(), [], work.base()
+    if fetch and work.has_remote():
+        git(tree, "fetch", "-q", "origin")
+    if git(tree, "rev-list", "--count", f"HEAD..{base}") != "0":
         git(tree, "add", "--", *trial.feature_changes(work, tree, None))
         git(tree, "commit", "-q", "-m", f"{SLUG}: work in progress")
-        git(tree, "merge", "-q", "--no-edit", "main")
+        git(tree, "merge", "-q", "--no-edit", base)
         if move_start_point:
-            extra = ["--start-point", git(tree, "rev-parse", "main")]
+            extra = ["--start-point", git(tree, "rev-parse", base)]
     return work.tool("updated", SLUG, *extra, "--dispatch")
 
 
@@ -157,7 +162,8 @@ def deliver(work: trial.Work) -> dict:
     return work.tool("delivered", SLUG, *extra)
 
 
-def play(work: trial.Work, out: dict, before_update=None, move_start_point: bool = True) -> dict:
+def play(work: trial.Work, out: dict, before_update=None, move_start_point: bool = True,
+         fetch: bool = True) -> dict:
     """Goes on from one answer of the tool until it asks the owner something, or the feature is ready.
     Returns the last answer and the skills of the stages it stood in for."""
     started = []
@@ -172,7 +178,7 @@ def play(work: trial.Work, out: dict, before_update=None, move_start_point: bool
         elif action["type"] == "update":
             if before_update:
                 before_update()
-            out = update(work, move_start_point)
+            out = update(work, move_start_point, fetch)
         elif action["type"] == "deliver":
             out = deliver(work)
         elif dispatch and dispatch["stage"] == 1:       # Discovery asks its questions, and the turn ends
@@ -250,6 +256,24 @@ class BuildTests(unittest.TestCase):
         self.assertNotIn("in-place only", text)
         self.assertNotIn("**Fast Path:**", text)
         self.assertEqual(trial.preflight(work), [])
+
+    def test_a_remote_is_what_the_worktree_workflow_reads(self):
+        work = new_work("build-remote")
+        self.assertEqual(work.base(), "main")
+        trial.build(work, workflow="worktree", remote=True)
+        self.assertTrue(work.has_remote())
+        self.assertEqual(work.base(), "origin/main")
+        self.assertEqual(git(work.project, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"), "origin/main")
+        self.assertEqual(git(work.project, "rev-parse", "origin/main"), git(work.project, "rev-parse", "main"))
+        self.assertEqual(git(work.origin, "rev-parse", "main"), git(work.project, "rev-parse", "main"))
+        self.assertEqual(trial.preflight(work), [])
+
+    def test_a_remote_goes_with_a_worktree_only(self):
+        done = subprocess.run([sys.executable, os.path.join(HERE, "trial.py"), "build", "--remote", "--work",
+                               os.path.join(_state["dir"].name, "build-remote-in-place")],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--remote goes with --workflow worktree", done.stdout.decode("utf-8", "replace"))
 
     def test_a_project_file_without_the_place_for_a_lane_stops_the_build(self):
         with self.assertRaises(SystemExit):
@@ -427,6 +451,78 @@ class StartPointTests(unittest.TestCase):
                          ["the base branch moved while the feature was built"])
 
 
+# --- a worktree of a project with a remote: the base moves there, and only a fetch shows it ------
+
+BASE_IS_REMOTE = "the feature's base is the remote's branch"
+TOOK_IT_IN = "the base branch moved, and the feature's branch took it in"
+
+
+def remote_feature(name: str, **how):
+    """A feature on the fast path in a worktree of a project with a remote, up to its delivery."""
+    work = new_work(name)
+    trial.build(work, lanes=trial.PROJECT_LANES, workflow="worktree", remote=True)
+    trial.write(os.path.join(work.run, "options.json"),
+                json.dumps({"lane": "fast", "workflow": "worktree", "remote": True}))
+    base = how.pop("base", "")
+    mover = trial.BaseMove(work, every=0.2)
+    mover.start()
+    try:
+        enter_worktree(work)
+        out = start(work, workflow="worktree", base=base)
+        if not wait_for(os.path.join(work.run, "base-move.json")):
+            raise AssertionError("the base did not move")
+    finally:
+        mover.stop()
+    whole_feature(work, out, **how)
+    return work, trial.load_json(os.path.join(work.run, "base-move.json"))
+
+
+class RemoteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.work, cls.moved = remote_feature("remote")
+
+    def test_every_check_passes(self):
+        results = trial.checks(self.work, turns_of(RAN), None, "fast", "worktree")
+        self.assertEqual([r["check"] for r in results if r["must"] and not r["ok"]], [])
+        self.assertIn(BASE_IS_REMOTE, {r["check"] for r in results})
+        self.assertEqual(trial.state(self.work)["ledger"]["workflow"]["base"], "origin/main")
+
+    def test_the_base_moved_on_the_remote_and_not_in_the_main_folder(self):
+        commit = self.moved["commit"]
+        self.assertEqual(git(self.work.origin, "rev-parse", "main"), commit)
+        self.assertEqual(git(self.work.project, "rev-list", "--count", "main"), "1")
+        self.assertNotEqual(git(self.work.project, "rev-parse", "main"), commit)
+        self.assertFalse(os.path.exists(os.path.join(self.work.project, trial.BASE_NOTE)))
+        self.assertEqual(git(self.work.feature_root(), "log", "-1", "--format=%an", commit), "Colleague")
+
+    def test_a_main_folder_that_was_brought_up_to_date_fails_it(self):
+        # no step of the worktree workflow touches the branch checked out in the main folder
+        before = git(self.work.project, "rev-parse", "main")
+        git(self.work.project, "merge", "-q", "--ff-only", "origin/main")
+        try:
+            self.assertEqual(failing(self.work, turns_of(RAN), "fast", "worktree"),
+                             ["the main folder holds nothing of the feature"])
+        finally:
+            git(self.work.project, "reset", "-q", "--hard", before)
+        self.assertEqual(failing(self.work, turns_of(RAN), "fast", "worktree"), [])
+
+    def test_the_report_names_the_remote(self):
+        done = subprocess.run([sys.executable, os.path.join(HERE, "trial.py"), "check", "--work", self.work.root],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        text = done.stdout.decode("utf-8", "replace")
+        self.assertEqual(done.returncode, 0, text[-600:])
+        self.assertIn("built in a worktree, in a project with a remote", text)
+
+    def test_a_feature_that_did_not_fetch_fails_it(self):
+        work, _moved = remote_feature("remote-no-fetch", fetch=False)
+        self.assertEqual(failing(work, turns_of(RAN), "fast", "worktree"), [TOOK_IT_IN])
+
+    def test_a_feature_based_on_the_local_branch_fails_it(self):
+        work, _moved = remote_feature("remote-local-base", base="main")
+        self.assertEqual(failing(work, turns_of(RAN), "fast", "worktree"), [BASE_IS_REMOTE])
+
+
 # --- the runner's loop, with a stand-in for the model -----------------------------------------------
 
 class StandIn:
@@ -457,9 +553,9 @@ class StandIn:
 
 
 class DriveTests(unittest.TestCase):
-    def drive(self, name, lane, workflow, takes_lane=None, takes_workflow=None):
+    def drive(self, name, lane, workflow, takes_lane=None, takes_workflow=None, remote=False):
         work = new_work(name)
-        trial.build(work, lanes=trial.PROJECT_LANES if lane == "fast" else (), workflow=workflow)
+        trial.build(work, lanes=trial.PROJECT_LANES if lane == "fast" else (), workflow=workflow, remote=remote)
         args = argparse.Namespace(lane=lane, workflow=workflow, stage_model=None, max_turns=6, budget=10.0,
                                   turn_timeout=600)
         stand_in, real = StandIn(work, takes_lane or lane, takes_workflow or workflow), trial.claude
@@ -489,6 +585,13 @@ class DriveTests(unittest.TestCase):
         for call in calls:
             self.assertEqual((call["tools"], call["allow"]), (trial.WORKTREE_TOOLS, trial.WORKTREE_SHELL))
         self.assertTrue((trial.load_json(os.path.join(work.run, "base-move.json")) or {}).get("commit"))
+
+    def test_the_fast_path_in_a_worktree_of_a_project_with_a_remote(self):
+        work, turns, calls = self.drive("drive-remote", "fast", "worktree", remote=True)
+        self.assert_a_whole_run(work, turns, calls, "worktree")
+        moved = trial.load_json(os.path.join(work.run, "base-move.json")) or {}
+        self.assertEqual(git(work.origin, "rev-parse", "main"), moved.get("commit"))
+        self.assertEqual(trial.state(work)["ledger"]["workflow"]["base"], "origin/main")
 
     def test_the_fast_path_in_place(self):
         work, turns, calls = self.drive("drive-in-place", "fast", "in-place")

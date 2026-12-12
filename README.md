@@ -306,6 +306,7 @@ python tools/trial.py run
 python tools/trial.py run --stage-model sonnet
 python tools/trial.py run --lane fast
 python tools/trial.py run --lane fast --workflow worktree
+python tools/trial.py run --lane fast --workflow worktree --remote
 python tools/trial.py check --work <the folder a run left>
 ```
 
@@ -333,7 +334,7 @@ What a run does:
 The run's folder stays: `project/` is the feature as built, and `run/` holds each turn's output and
 `report.txt`.
 
-Two options change what the run is for, and they combine:
+Three options change what the run is for, and they combine:
 
 - **`--lane fast`: a feature on the fast path.** The project file gets the two lighter lanes in
   `test-project/lanes/`: a trivial lane, and the fast path that `team-lead` proposes to every project. The
@@ -352,6 +353,12 @@ Two options change what the run is for, and they combine:
   delivered commit. The guard is probed a second time when the feature is delivered, inside its worktree and
   from a session that moved there: the first probe runs before any worktree exists, and a feature that was
   built there shows only that nothing was refused.
+- **`--remote`, with `--workflow worktree`: a project with a remote.** The project gets a remote named
+  `origin`, a bare repository beside it, as a project on GitHub has one. The feature then has to start from
+  the remote's branch, `origin/main`. The script's commit to the base branch is pushed to the remote from
+  another clone, so the main folder knows nothing of it, and the feature's worktree sees it only after
+  `git fetch origin`, which `Update` runs first. The checks add that the feature's base is the remote's
+  branch. Without this option the test project has no remote, and no fetch is needed for anything.
 
 `python tools/trial.py cases` runs the edge cases in `test-project/cases/`. A whole run only meets a push-back
 when a stage happens to cause one, so each case plants one and expects one answer from one stage, or puts one
@@ -421,10 +428,12 @@ What it costs, and what it does not show:
   worktree. The run through all the stages in a worktree took 25 minutes and cost $11.78 with its two probes,
   with one route back from Testing on the way. There the turn that answers Discovery's questions continues a
   session that has moved into the worktree: it is continued from the main folder, and Claude Code puts it back
-  in the worktree. The fast path in place has not been run.
+  in the worktree. The fast path in place has not been run. With `--remote`, the fast path in a worktree has been
+  run once: it took about seven minutes and cost $3.73 with its two probes. `team-lead` took `origin/main` as
+  the base, and fetched before `Update` and again before the delivery.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
-- **What is left out.** A remote, and with it every fetch and push; a merge conflict with the base branch;
+- **What is left out.** A push of a feature's branch and a pull request; a merge conflict with the base branch;
   shelving, rolling back and resuming a feature; a step the user orders, such as merging a delivered feature;
   a fast path that is widened or left for all the stages; a backward route unless a stage causes one; the
   app's question dialog and task chips; and screenshots of a mock-up. The test project says `Mock-up: none`,
@@ -441,12 +450,12 @@ python tools/test_trial.py
 
 There a script plays every part: `team-lead`'s steps as the skill and the two git workflows give them, and
 each stage's work on the fast path's request. It runs the loop a paid run goes through, in place and in a
-worktree, and holds the result against the same checks. Then it plants faults, such as an ADR on a fast path,
-a file left in the main folder or a `Start Point` that did not move, and each has to fail the check that is
-there for it. That shows that the runner builds a run, drives it, stops it and checks it as intended. It shows
+worktree, with a remote and without, and holds the result against the same checks. Then it plants faults,
+such as an ADR on a fast path, a file left in the main folder, a `Start Point` that did not move or a feature
+that did not fetch, and each has to fail the check that is there for it. That shows that the runner builds a run, drives it, stops it and checks it as intended. It shows
 nothing about the team: only a run on a model does. Run these tests after a change to `tools/trial.py` or to
 a case, and after a change to a command of the tool, which the script calls as `team-lead` would. They take
-about four minutes, and they keep the record of approved scan lists in a temp folder, so nothing under
+about five minutes, and they keep the record of approved scan lists in a temp folder, so nothing under
 `~/.claude` is touched.
 
 ## Adding a role
