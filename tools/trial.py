@@ -79,7 +79,7 @@ SHELL_PREFIXES = ("python", "git status", "git diff", "git log", "git rev-parse"
 # What a run in a worktree pre-approves on top: the tool that moves the session there, and the steps the
 # worktree workflow gives the orchestrator on the feature's branch. The guard keeps the stages from them.
 WORKTREE_TOOLS = ("EnterWorktree",)
-WORKTREE_SHELL = ("git switch -c", "git add --", "git commit", "git merge", "git fetch origin")
+WORKTREE_SHELL = ("git switch -c", "git branch -m", "git add --", "git commit", "git merge", "git fetch origin")
 # What a run with an ordered merge pre-approves on top: git run in the folder where the base branch is checked
 # out, which is how the skill has a delivered feature merged.
 ORDER_SHELL = ("git -C",)
@@ -881,6 +881,11 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
         add("the feature was built in a worktree of its own, on its own branch",
             flow.get("kind") == "worktree" and where.startswith(".claude/worktrees/") and branch == f"agent/{slug}",
             f"{where}, branch {branch or 'none'}, base {flow.get('base')}")
+        # the worktree tool gives a new worktree a branch of its own, which Start renames: a second one beside
+        # it would stay behind
+        others = sorted(set(work.git("branch", "--format=%(refname:short)").split()) - {"main", f"agent/{slug}"})
+        add("the feature left no branch but its own", not others, "left behind: " + ", ".join(others) if others
+            else f"main and agent/{slug}")
         moved = load_json(os.path.join(work.run, "base-move.json")) or {}
         commit = moved.get("commit")
         remote = work.has_remote()

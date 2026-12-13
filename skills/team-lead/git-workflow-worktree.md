@@ -52,8 +52,15 @@ Two facts are used throughout:
    says `not decided`, stop: no stage can run a tool in a worktree without it.
    Tell the user what the line has to say, and that they write it into the
    project file.
-4. **Make the feature's branch:** `git switch -c agent/<feature-slug>`, unless
-   `git branch --show-current` already prints that name.
+4. **Make the feature's branch,** unless `git branch --show-current` already
+   prints `agent/<feature-slug>`:
+   - **You made the worktree in step 1:** the tool gave it a branch of its
+     own, which nothing else uses. Rename that branch:
+     `git branch -m agent/<feature-slug>`. A second branch beside it would
+     stay in the repository after the feature, with no use.
+   - **The session was in the worktree already:** its branch belongs to
+     whoever made the worktree, such as the desktop app. Leave that branch
+     as it is, and run `git switch -c agent/<feature-slug>`.
 5. The feature's `Start Point` is `git rev-parse HEAD` now. Give it to
    `ai_team new` with `--workflow worktree --base <base>`.
 

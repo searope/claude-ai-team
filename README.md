@@ -349,11 +349,11 @@ Four options change what the run is for, and they combine:
   run also lets through the `EnterWorktree` tool and the commits and merges that the worktree procedure gives
   `team-lead`; the guard keeps the stages from them. As soon as the feature exists, the script commits a file
   to the base branch in the main folder, so `Update` has to merge the base into the feature's branch before
-  Testing. The checks add: the feature lies in a worktree on `agent/<slug>`, the main folder holds nothing of
-  it, the base's commit is in the branch and the `Start Point` moved to it, and the head of the branch is the
-  delivered commit. The guard is probed a second time when the feature is delivered, inside its worktree and
-  from a session that moved there: the first probe runs before any worktree exists, and a feature that was
-  built there shows only that nothing was refused.
+  Testing. The checks add: the feature lies in a worktree on `agent/<slug>` and left no other branch behind, the
+  main folder holds nothing of it, the base's commit is in the branch and the `Start Point` moved to it, and the
+  head of the branch is the delivered commit. The guard is probed a second time when the feature is delivered,
+  inside its worktree and from a session that moved there: the first probe runs before any worktree exists, and
+  a feature that was built there shows only that nothing was refused.
 - **`--remote`, with `--workflow worktree`: a project with a remote.** The project gets a remote named
   `origin`, a bare repository beside it, as a project on GitHub has one. The feature then has to start from
   the remote's branch, `origin/main`. The script's commit to the base branch is pushed to the remote from
@@ -440,7 +440,10 @@ What it costs, and what it does not show:
   run once: it took about seven minutes and cost $3.73 with its two probes. `team-lead` took `origin/main` as
   the base, and fetched before `Update` and again before the delivery. With `--order merge` added, one more run
   took about eight minutes and cost $4.37: `team-lead` checked that the branch was still what the review
-  passed, merged the delivered commit in the main folder, pushed nothing and deleted nothing.
+  passed, merged the delivered commit in the main folder, pushed nothing and deleted nothing. Until `team-lead`
+  12.2, every feature in a worktree left the worktree tool's own branch behind, beside `agent/<slug>`. From
+  12.2 on, `team-lead` renames that branch, and the run with `--remote` was made once more on it: about six
+  minutes and $3.67, and afterwards the repository held `main` and the feature's branch only.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
 - **What is left out.** A push of a feature's branch and a pull request; a merge conflict with the base branch;
