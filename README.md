@@ -127,7 +127,7 @@ feature needs them, and the second review when the project turns it on.
 - `team.json`: the team roster. It names every skill and agent type that belongs to the team.
 - `sync.ps1`: copies these files to and from Claude Code's own folders.
 - `CLAUDE.md` and `.claude/`: the scope rules for Claude Code sessions in this repository, and the hook and
-  the deny rules that enforce them.
+  the deny rules that enforce them. `tools/test_scope_hook.py` holds the hook's tests, which need no model.
 - `tools/compare-sessions.py`: compares two sessions that built the same feature, one with the team and one
   without: the time and tokens of each, and the material for a blind judgement of the two changes. It is not
   part of the team and is not installed.
@@ -162,6 +162,25 @@ only through `sync.ps1 install`. And `.claude/hooks/team-scope.ps1` refuses a wr
 created or changed by accident. The hook is a PowerShell script and fails closed (`onFailure: block`): where it
 cannot run, every write of the file tools in this repository is refused. Neither sees shell commands, and
 neither applies in sessions opened in other projects.
+
+The hook has tests of its own. They start no model, so they cost nothing:
+
+```
+python tools/test_scope_hook.py
+```
+
+Each test hands the hook one call of a file tool as Claude Code does, as JSON on standard input and through
+the command that `.claude/settings.json` gives for the hook, and holds the answer against what the rule says:
+a write outside `skills/` and `agents/` passes, the team's own files pass, anything else there is refused, in
+this repository and under `~/.claude`, however the path is written. Input the hook cannot read and a
+`team.json` it cannot read are refused too. The tests run on a copy of the hook beside a `team.json` made for
+them, so they depend on nobody's team and write nothing under `~/.claude`. They also check that the settings
+still call the hook for `Edit`, `Write` and `NotebookEdit` with `onFailure: block`, that the two deny rules
+are there, and that the hook's file is plain ASCII, which Windows PowerShell needs. Every test runs once in
+each PowerShell the machine has, Windows PowerShell 5.1 and PowerShell 7, and the tests of a missing one are
+skipped: read the last line of the output for `skipped`. So far they have run in Windows PowerShell only.
+Run them after a change to the hook or to `.claude/settings.json`. They take a minute or two for each
+PowerShell. They do not show that a session opened here calls the hook: that takes a session.
 
 ## Install on a machine
 
