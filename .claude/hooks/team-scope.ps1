@@ -20,9 +20,14 @@ function Deny([string]$Reason) {
 
 try {
     $call = [Console]::In.ReadToEnd() | ConvertFrom-Json
-    $target = $call.tool_input.file_path ?? $call.tool_input.notebook_path
+    # Written without `??` and without the two-argument GetFullPath, which only
+    # PowerShell 7 has: the Windows PowerShell 5.1 that comes with Windows runs this too.
+    $target = $call.tool_input.file_path
+    if (-not $target) { $target = $call.tool_input.notebook_path }
     if (-not $target) { exit 0 }
-    $path = [IO.Path]::GetFullPath($target, ($call.cwd ?? (Get-Location).Path))
+    $base = $call.cwd
+    if (-not $base) { $base = (Get-Location).Path }
+    $path = [IO.Path]::GetFullPath([IO.Path]::Combine($base, $target))
 
     $repo = Split-Path (Split-Path $PSScriptRoot)
     foreach ($root in (Join-Path $HOME '.claude'), $repo) {
