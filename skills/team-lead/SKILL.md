@@ -57,7 +57,7 @@ allowed-tools:
   - "PowerShell(git branch --list *)"
   - "PowerShell(gh issue view *)"
 metadata:
-  version: "12.1"
+  version: "12.2"
   role: "Principal Team Lead & Dynamic Orchestrator"
 ---
 

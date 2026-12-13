@@ -126,12 +126,16 @@ def start(work: trial.Work, lane: str = "fast", workflow: str = "in-place", requ
                      "--start-point", git(root, "rev-parse", "HEAD"), "--dispatch", *extra)
 
 
-def enter_worktree(work: trial.Work) -> str:
-    """What EnterWorktree does, then `Start` of the worktree workflow up to the feature's branch."""
+def enter_worktree(work: trial.Work, rename: bool = True) -> str:
+    """What EnterWorktree does, then `Start` of the worktree workflow up to the feature's branch: the branch
+    that the tool made is renamed. Without `rename`, a second branch is made beside it, which is left behind."""
     tree = os.path.join(work.project, ".claude", "worktrees", SLUG)
     git(work.project, "worktree", "add", "-q", "-b", "worktree-" + SLUG, tree,
         *(["origin/main"] if work.has_remote() else []))
-    git(tree, "switch", "-q", "-c", "agent/" + SLUG)
+    if rename:
+        git(tree, "branch", "-m", "agent/" + SLUG)
+    else:
+        git(tree, "switch", "-q", "-c", "agent/" + SLUG)
     return tree
 
 
@@ -463,6 +467,16 @@ class StartPointTests(unittest.TestCase):
         self.assertEqual(failing(work, turns_of(RAN), "fast", "worktree"),
                          sorted([OUTSIDE, "the base branch moved, and the feature's branch took it in"]))
 
+    def test_a_second_branch_beside_the_tools_own_fails_the_run(self):
+        work = new_work("fast-worktree-two-branches")
+        trial.build(work, lanes=trial.PROJECT_LANES, workflow="worktree")
+        enter_worktree(work, rename=False)
+        whole_feature(work, start(work, workflow="worktree"))
+        self.assertEqual(failing(work, turns_of(RAN), "fast", "worktree"),
+                         sorted(["the base branch moved while the feature was built",
+                                 "the feature left no branch but its own"]))
+        self.assertEqual(git(work.project, "branch", "--list", "worktree-*").strip(), "worktree-" + SLUG)
+
     def test_a_base_that_did_not_move_fails_the_run(self):
         work = new_work("fast-worktree-still-base")
         trial.build(work, lanes=trial.PROJECT_LANES, workflow="worktree")
@@ -646,7 +660,8 @@ class DriveTests(Driving, unittest.TestCase):
 
     def test_what_a_worktree_run_lets_through(self):
         usual, more = trial.allowed_tools(), trial.allowed_tools(trial.WORKTREE_SHELL, trial.WORKTREE_TOOLS)
-        only_there = ("EnterWorktree", "Bash(git commit *)", "PowerShell(git switch -c *)", "Bash(git merge *)",
+        only_there = ("EnterWorktree", "Bash(git commit *)", "PowerShell(git switch -c *)", "Bash(git branch -m *)",
+                      "Bash(git merge *)",
                       "Bash(git merge)", "Bash(git add -- *)")
         for tool in only_there:
             self.assertIn(tool, more)
