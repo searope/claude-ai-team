@@ -179,9 +179,9 @@ them, so they depend on nobody's team and write nothing under `~/.claude`. They 
 still call the hook for `Edit`, `Write` and `NotebookEdit` with `onFailure: block`, that the two deny rules
 are there, and that the hook's file is plain ASCII, which Windows PowerShell needs. Every test runs once in
 each PowerShell the machine has, Windows PowerShell 5.1 and PowerShell 7, and the tests of a missing one are
-skipped: read the last line of the output for `skipped`. So far they have run in Windows PowerShell only.
-Run them after a change to the hook or to `.claude/settings.json`. They take a minute or two for each
-PowerShell. They do not show that a session opened here calls the hook: that takes a session.
+skipped: read the last line of the output for `skipped`. Run them after a change to the hook or to
+`.claude/settings.json`. They take up to two minutes for each PowerShell. They do not show that a session
+opened here calls the hook: that takes a session.
 
 On GitHub, `.github/workflows/scope-hook-tests.yml` runs these tests at every push and pull request: on
 Windows in both PowerShells, and on Linux in PowerShell 7. The workflow fails where a PowerShell it counts on
