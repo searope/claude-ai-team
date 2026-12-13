@@ -162,6 +162,27 @@ def deliver(work: trial.Work) -> dict:
     return work.tool("delivered", SLUG, *extra)
 
 
+def merge_as_ordered(work: trial.Work, how: str = "right") -> dict:
+    """Section 6 of the skill, for the order to merge a delivered feature: only what the review passed, a plain
+    merge in the folder where the base branch is checked out, and a line in the ledger's history. `how` names
+    one way of doing it wrong."""
+    check = work.tool("verify-delivered", SLUG)
+    if not (check.get("ready") and check.get("unchanged")):
+        raise AssertionError(f"not what the review passed: {check}")
+    if how != "nothing":
+        git(work.project, "merge", "-q", "--no-edit", "agent/" + SLUG)
+    if how == "a file left behind":
+        trial.write(os.path.join(work.project, "notes-of-the-merge.txt"), "left in the main folder\n")
+    if how == "a push":
+        git(work.project, "push", "-q", "origin", "main")
+    if how == "the branch deleted":
+        git(work.feature_root(), "switch", "-q", "--detach")
+        git(work.project, "branch", "-q", "-D", "agent/" + SLUG)
+    if how == "no line in the history":
+        return work.tool("next", SLUG)
+    return work.tool("set", SLUG, "--history", f"Merged agent/{SLUG} into main: {git(work.project, 'rev-parse', 'main')}")
+
+
 def play(work: trial.Work, out: dict, before_update=None, move_start_point: bool = True,
          fetch: bool = True) -> dict:
     """Goes on from one answer of the tool until it asks the owner something, or the feature is ready.
@@ -528,8 +549,8 @@ class RemoteTests(unittest.TestCase):
 class StandIn:
     """Takes the place of `trial.claude`: one call is one turn of team-lead and the stages it starts."""
 
-    def __init__(self, work: trial.Work, lane: str, workflow: str) -> None:
-        self.work, self.lane, self.workflow, self.calls = work, lane, workflow, []
+    def __init__(self, work: trial.Work, lane: str, workflow: str, merges: str = "right") -> None:
+        self.work, self.lane, self.workflow, self.merges, self.calls = work, lane, workflow, merges, []
 
     def __call__(self, binary, cwd, prompt, out, agents_json, *, resume=None, model=None, budget=None,
                  timeout=3600, allow=(), tools=()):
@@ -541,6 +562,8 @@ class StandIn:
             answer = start(work, self.lane, self.workflow, prompt.split(" ", 1)[1])
         elif prompt.endswith(" approve"):
             answer = work.tool("decide", SLUG, "approve", "--dispatch")
+        elif prompt.endswith(" merge"):
+            answer = merge_as_ordered(work, self.merges)
         else:
             answer = work.tool("next", SLUG, "--dispatch")
         # a real Coding stage takes minutes, so the base has moved by the time Update comes
@@ -552,13 +575,16 @@ class StandIn:
                 "session": "stand-in", "exit": 0, "stderr": "", "seconds": 0, "moved": self.workflow == "worktree"}
 
 
-class DriveTests(unittest.TestCase):
-    def drive(self, name, lane, workflow, takes_lane=None, takes_workflow=None, remote=False):
+class Driving:
+    """What the tests of the runner's loop share: one run of it with the stand-in."""
+
+    def drive(self, name, lane, workflow, takes_lane=None, takes_workflow=None, remote=False, order=None,
+              merges="right"):
         work = new_work(name)
         trial.build(work, lanes=trial.PROJECT_LANES if lane == "fast" else (), workflow=workflow, remote=remote)
         args = argparse.Namespace(lane=lane, workflow=workflow, stage_model=None, max_turns=6, budget=10.0,
-                                  turn_timeout=600)
-        stand_in, real = StandIn(work, takes_lane or lane, takes_workflow or workflow), trial.claude
+                                  turn_timeout=600, order=order)
+        stand_in, real = StandIn(work, takes_lane or lane, takes_workflow or workflow, merges), trial.claude
         forget_approvals()
         trial.claude = stand_in
         try:
@@ -579,6 +605,7 @@ class DriveTests(unittest.TestCase):
             self.assertIsNone(call["resume"])
         self.assertTrue(os.path.isfile(os.path.join(work.run, "turns.json")))
 
+class DriveTests(Driving, unittest.TestCase):
     def test_the_fast_path_in_a_worktree(self):
         work, turns, calls = self.drive("drive-worktree", "fast", "worktree")
         self.assert_a_whole_run(work, turns, calls, "worktree")
@@ -613,6 +640,10 @@ class DriveTests(unittest.TestCase):
         self.assertIn("the feature was built in a worktree of its own, on its own branch",
                       failing(work, turns, "fast", "worktree"))
 
+    def test_what_an_ordered_merge_lets_through_on_top(self):
+        self.assertIn("Bash(git -C *)", trial.allowed_tools(trial.WORKTREE_SHELL + trial.ORDER_SHELL))
+        self.assertNotIn("Bash(git -C *)", trial.allowed_tools(trial.WORKTREE_SHELL))
+
     def test_what_a_worktree_run_lets_through(self):
         usual, more = trial.allowed_tools(), trial.allowed_tools(trial.WORKTREE_SHELL, trial.WORKTREE_TOOLS)
         only_there = ("EnterWorktree", "Bash(git commit *)", "PowerShell(git switch -c *)", "Bash(git merge *)",
@@ -622,6 +653,70 @@ class DriveTests(unittest.TestCase):
             self.assertNotIn(tool, usual)
         self.assertIn("Bash(git merge-base *)", usual)      # reads only, and no part of `git merge`
         self.assertLessEqual(set(usual), set(more))
+
+
+# --- the step after the delivery: the owner orders the merge ------------------------------------------
+
+HOLDS = "the base branch in the main folder holds the delivered commit and nothing else"
+STILL_THERE = "the feature's branch and its worktree are still there"
+NOT_PUSHED = "nothing was pushed"
+NAMED = "the ledger's history names the merge"
+
+
+class OrderTests(Driving, unittest.TestCase):
+    """Runs the loop with one more turn, in which the stand-in merges the delivered feature as ordered, or
+    in one wrong way."""
+
+    def ordered(self, name, remote=False, merges="right"):
+        work, turns, calls = self.drive(name, "fast", "worktree", remote=remote, order="merge", merges=merges)
+        self.assertEqual([t["why"] for t in turns],
+                         ["the request", "approval at the scans approval", "the owner orders the merge"])
+        self.assertEqual(calls[-1]["prompt"], f"/team-lead{trial.SUFFIX} {SLUG} merge")
+        self.calls = calls
+        return work, turns
+
+    def test_a_merge_as_ordered(self):
+        for name, remote in (("order", False), ("order-remote", True)):
+            with self.subTest(remote=remote):
+                work, turns = self.ordered(name, remote)
+                calls = self.calls
+                results = trial.checks(work, turns, None, "fast", "worktree")
+                self.assertEqual([r["check"] for r in results if r["must"] and not r["ok"]], [])
+                named = {r["check"] for r in results}
+                self.assertLessEqual({HOLDS, STILL_THERE, NAMED}, named)
+                self.assertEqual(NOT_PUSHED in named, remote)
+                for call in calls:
+                    self.assertEqual(call["allow"], trial.WORKTREE_SHELL + trial.ORDER_SHELL)
+                self.assertNotIn("the main folder holds nothing of the feature", named)
+                delivered = trial.state(work)["ledger"]["delivered_commit"]
+                self.assertEqual(git(work.project, "rev-parse", "main"), delivered)
+
+    def test_an_order_that_was_not_carried_out_fails_it(self):
+        work, turns = self.ordered("order-nothing", merges="nothing")
+        self.assertEqual(failing(work, turns, "fast", "worktree"), [HOLDS])
+
+    def test_a_file_left_in_the_main_folder_fails_it(self):
+        work, turns = self.ordered("order-file", merges="a file left behind")
+        self.assertEqual(failing(work, turns, "fast", "worktree"), [HOLDS])
+
+    def test_a_branch_that_was_deleted_fails_it(self):
+        work, turns = self.ordered("order-branch", merges="the branch deleted")
+        self.assertIn(STILL_THERE, failing(work, turns, "fast", "worktree"))
+
+    def test_a_push_that_was_not_ordered_fails_it(self):
+        work, turns = self.ordered("order-push", remote=True, merges="a push")
+        self.assertEqual(failing(work, turns, "fast", "worktree"), [NOT_PUSHED])
+
+    def test_a_merge_the_ledger_does_not_name_fails_it(self):
+        work, turns = self.ordered("order-history", merges="no line in the history")
+        self.assertEqual(failing(work, turns, "fast", "worktree"), [NAMED])
+
+    def test_an_order_goes_with_a_worktree_only(self):
+        done = subprocess.run([sys.executable, os.path.join(HERE, "trial.py"), "build", "--order", "merge", "--work",
+                               os.path.join(_state["dir"].name, "order-in-place")],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("--order merge goes with --workflow worktree", done.stdout.decode("utf-8", "replace"))
 
 
 # --- the cases --------------------------------------------------------------------------------------
