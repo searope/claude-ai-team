@@ -127,7 +127,8 @@ feature needs them, and the second review when the project turns it on.
 - `team.json`: the team roster. It names every skill and agent type that belongs to the team.
 - `sync.ps1`: copies these files to and from Claude Code's own folders.
 - `CLAUDE.md` and `.claude/`: the scope rules for Claude Code sessions in this repository, and the hook and
-  the deny rules that enforce them. `tools/test_scope_hook.py` holds the hook's tests, which need no model.
+  the deny rules that enforce them. `tools/test_scope_hook.py` holds the hook's tests, which need no model,
+  and `.github/workflows/scope-hook-tests.yml` runs them on GitHub.
 - `tools/compare-sessions.py`: compares two sessions that built the same feature, one with the team and one
   without: the time and tokens of each, and the material for a blind judgement of the two changes. It is not
   part of the team and is not installed.
@@ -181,6 +182,10 @@ each PowerShell the machine has, Windows PowerShell 5.1 and PowerShell 7, and th
 skipped: read the last line of the output for `skipped`. So far they have run in Windows PowerShell only.
 Run them after a change to the hook or to `.claude/settings.json`. They take a minute or two for each
 PowerShell. They do not show that a session opened here calls the hook: that takes a session.
+
+On GitHub, `.github/workflows/scope-hook-tests.yml` runs these tests at every push and pull request: on
+Windows in both PowerShells, and on Linux in PowerShell 7. The workflow fails where a PowerShell it counts on
+is missing, so no run there passes by skipping.
 
 ## Install on a machine
 

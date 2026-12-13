@@ -1,0 +1,38 @@
+# Runs the tests of the scope hook, tools/test_scope_hook.py, in every PowerShell the hook is written for:
+# on Windows in Windows PowerShell 5.1 and in PowerShell 7, and on Linux in PowerShell 7.
+# The tests start no model. "Scope" in README.md says what they show.
+name: Scope hook tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+      # The tests skip a PowerShell that is missing, so a run without one would still pass.
+      # This step fails instead, and its output names the versions the tests ran in.
+      - name: Name the PowerShells that are here
+        shell: bash
+        run: |
+          pwsh -NoProfile -Command '"PowerShell " + $PSVersionTable.PSVersion'
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -NoProfile -Command '"Windows PowerShell " + $PSVersionTable.PSVersion'
+          fi
+      - name: Run the tests
+        run: python tools/test_scope_hook.py -v
