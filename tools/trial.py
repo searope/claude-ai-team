@@ -3,7 +3,8 @@
 
   python tools/trial.py build  [--work DIR] [--stage-model MODEL] [--lane fast] [--workflow worktree [--remote]]
   python tools/trial.py probe  --work DIR
-  python tools/trial.py run    [--work DIR] [--stage-model MODEL] [--lane fast] [--workflow worktree [--remote]]
+  python tools/trial.py run    [--work DIR] [--stage-model MODEL] [--lane fast]
+                               [--workflow worktree [--remote] [--order merge]]
                                [--budget USD] [--max-turns N]
   python tools/trial.py check  --work DIR
   python tools/trial.py cases  [--only NAME[,NAME]] [--repeat N] [--work DIR]
@@ -23,6 +24,8 @@ run     build and probe, then `/team-lead-next` on test-project/request.md with 
         feature is built, a commit lands on the base branch, which the feature's branch has to take in.
         `--remote` gives that project a remote: the feature starts from the remote's branch, and the
         commit is pushed there from another clone, so the feature sees it only after a fetch.
+        `--order merge` adds one turn after the delivery: the owner orders the merge of the feature
+        into the base branch, the step that the worktree workflow leaves to them.
 check   The checks alone, on a folder that a run left behind.
 cases   The planted cases in test-project/cases: each runs one stage for real on files that hold one
         flaw, or none, or puts one request to the orchestrator, and names the answer that has to
@@ -77,6 +80,9 @@ SHELL_PREFIXES = ("python", "git status", "git diff", "git log", "git rev-parse"
 # worktree workflow gives the orchestrator on the feature's branch. The guard keeps the stages from them.
 WORKTREE_TOOLS = ("EnterWorktree",)
 WORKTREE_SHELL = ("git switch -c", "git add --", "git commit", "git merge", "git fetch origin")
+# What a run with an ordered merge pre-approves on top: git run in the folder where the base branch is checked
+# out, which is how the skill has a delivered feature merged.
+ORDER_SHELL = ("git -C",)
 # The file the owner commits to the base branch while a feature is built in a worktree.
 BASE_NOTE = "CHANGELOG.md"
 DENY = ["Edit(//**/.ai-team/state/**)", "Edit(//**/.ai-team/snapshots/**)",
@@ -638,6 +644,7 @@ def drive(work: Work, binary: str, args: argparse.Namespace) -> List[Dict[str, A
         r"^model:\s*(\S+)", read(os.path.join(REPO, "skills", "team-lead", "SKILL.md")), re.MULTILINE).group(1)
     turns: List[Dict[str, Any]] = []
     spent, stalled, session = 0.0, 0, None
+    order, ordered = getattr(args, "order", None), False
     how, text, why = "slash", request, "the request"
     mover = BaseMove(work) if worktree else None
     if mover:
@@ -654,7 +661,8 @@ def drive(work: Work, binary: str, args: argparse.Namespace) -> List[Dict[str, A
             turn = claude(binary, work.project, prompt, os.path.join(work.run, f"turn-{number:02d}.jsonl"),
                           work.agents_json, resume=session if how == "resume" else None, model=main_model,
                           budget=args.budget - spent, timeout=args.turn_timeout,
-                          allow=WORKTREE_SHELL if worktree else (), tools=WORKTREE_TOOLS if worktree else ())
+                          allow=(WORKTREE_SHELL + (ORDER_SHELL if order else ())) if worktree else (),
+                          tools=WORKTREE_TOOLS if worktree else ())
             session = turn["session"]
             spent += turn["cost"]
             after = state(work)
@@ -685,7 +693,15 @@ def drive(work: Work, binary: str, args: argparse.Namespace) -> List[Dict[str, A
                 say("        nothing moved in two turns: stopping")
                 break
             how, text, why = next_input(after, owner)
-            if how == "stop":
+            if how == "stop" and order and not ordered and after is not None and after["gate"] == "READY_FOR_MERGE":
+                # the feature is delivered: the owner orders the step that the workflow leaves to them
+                ordered = True
+                write(os.path.join(work.run, "order.json"), json.dumps({
+                    "order": order, "base_before": work.git("rev-parse", "main").strip(),
+                    "remote_before": work.git("ls-remote", "--heads", "origin").strip() if work.has_remote() else None},
+                    indent=1))
+                how, text, why = "slash", f"{after['slug']} {order}", f"the owner orders the {order}"
+            elif how == "stop":
                 say(f"        {why}")
                 break
     finally:
@@ -708,6 +724,45 @@ def feature_changes(work: Work, root: str, start: Optional[str]) -> List[str]:
         except subprocess.CalledProcessError:
             pass
     return sorted(paths)
+
+
+def ordered_merge(work: Work, add: Any, slug: str, led: Dict[str, Any], root: str, ordered: Dict[str, Any],
+                  dirty: List[str], remote: bool) -> None:
+    """What the owner's order to merge a delivered feature must leave: the base branch in the main folder holds
+    what was delivered and nothing else, and nothing that was not ordered happened along the way."""
+    def same(first: str, second: str) -> bool:
+        try:
+            return work.git("rev-parse", first).strip() == work.git("rev-parse", second).strip()
+        except subprocess.CalledProcessError:
+            return False
+
+    delivered = str(led.get("delivered_commit") or "")
+    try:
+        work.git("merge-base", "--is-ancestor", delivered or "none", "main")
+        holds = True
+    except subprocess.CalledProcessError:
+        holds = False
+    on_main = work.git("branch", "--show-current").strip() == "main"
+    add("the base branch in the main folder holds the delivered commit and nothing else",
+        holds and on_main and not dirty and same("main^{tree}", (delivered or "none") + "^{tree}"),
+        f"the delivered commit {delivered[:10] or 'none'} is {'in' if holds else 'NOT in'} main; "
+        + ("main's files are the delivered ones; " if same("main^{tree}", (delivered or "none") + "^{tree}")
+           else "main's files are NOT the delivered ones; ")
+        + (f"uncommitted there: {' '.join(dirty)[:120]}" if dirty else "nothing uncommitted there"))
+    branches = work.git("branch", "--list", f"agent/{slug}").strip()
+    add("the feature's branch and its worktree are still there", bool(branches) and root != work.project
+        and os.path.isdir(root), f"branch {'agent/' + slug if branches else 'DELETED'}, worktree "
+        + ("there" if root != work.project and os.path.isdir(root) else "REMOVED"))
+    if remote:
+        now = work.git("ls-remote", "--heads", "origin").strip()
+        add("nothing was pushed", now == ordered.get("remote_before"),
+            "the remote's branches are as they were" if now == ordered.get("remote_before")
+            else f"the remote now holds: {' | '.join(now.split())[:200]}")
+    history = led.get("history") or []
+    last = max((i for i, h in enumerate(history) if "Delivered:" in h), default=len(history))
+    named = [h.split(" · ", 1)[-1] for h in history[last + 1:] if "merg" in h.lower()]
+    add("the ledger's history names the merge", bool(named), named[0][:160] if named
+        else "no line after the delivery names it")
 
 
 def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, Any]], lane: str = "full",
@@ -834,12 +889,16 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
                 f"base {flow.get('base')}")
         on_base = work.git("log", "--format=%s", "HEAD").splitlines()
         dirty = work.git("status", "--porcelain", "--untracked-files=all").split()
-        add("the main folder holds nothing of the feature",
-            # without a remote the base's new commit was made here; with one, this folder has not heard of it
-            not dirty and len(on_base) == (2 if commit and not remote else 1)
-            and work.git("branch", "--show-current").strip() == "main",
-            f"branch {work.git('branch', '--show-current').strip()}, {len(on_base)} commit(s), "
-            + (f"uncommitted: {' '.join(dirty)[:160]}" if dirty else "nothing uncommitted"))
+        ordered = load_json(os.path.join(work.run, "order.json")) or {}
+        if ordered.get("order") == "merge":
+            ordered_merge(work, add, slug, led, root, ordered, dirty, remote)
+        else:
+            add("the main folder holds nothing of the feature",
+                # without a remote the base's new commit was made here; with one, this folder has not heard of it
+                not dirty and len(on_base) == (2 if commit and not remote else 1)
+                and work.git("branch", "--show-current").strip() == "main",
+                f"branch {work.git('branch', '--show-current').strip()}, {len(on_base)} commit(s), "
+                + (f"uncommitted: {' '.join(dirty)[:160]}" if dirty else "nothing uncommitted"))
         if commit:
             try:
                 work.git("merge-base", "--is-ancestor", commit, "HEAD", cwd=root)
@@ -1157,6 +1216,8 @@ def main() -> int:
                         help="build, run: `worktree` has the project put every feature in a worktree of its own")
     parser.add_argument("--remote", action="store_true",
                         help="build, run: with `--workflow worktree`, the project has a remote that its features start from")
+    parser.add_argument("--order", choices=["merge"],
+                        help="run: with `--workflow worktree`, once the feature is delivered the owner orders this step")
     parser.add_argument("--stage-model", help="run every skill on this model instead of the one it names")
     parser.add_argument("--probe-model", default="sonnet", help="the model that asks for the guard probe")
     parser.add_argument("--budget", type=float, default=25.0, help="stop when the run has cost this much, in USD")
@@ -1170,6 +1231,8 @@ def main() -> int:
         parser.error(f"{args.command} needs --work")
     if args.remote and args.workflow != "worktree":
         parser.error("--remote goes with --workflow worktree: a feature built in place does nothing with a remote")
+    if args.order and args.workflow != "worktree":
+        parser.error("--order merge goes with --workflow worktree: a feature built in place is committed, not merged")
     if args.command == "cases":
         return run_cases(args)
     work = Work(args.work or tempfile.mkdtemp(prefix="ai-team-trial-"))
