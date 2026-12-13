@@ -159,25 +159,33 @@ In a Claude Code session opened here, two things guard the file tools. The deny 
 `.claude/settings.json` refuse every write under `~/.claude/skills` and `~/.claude/agents`: a live file changes
 only through `sync.ps1 install`. And `.claude/hooks/team-scope.ps1` refuses a write under this repository's
 `skills/` and `agents/` unless the file belongs to a skill or agent type in `team.json`. So a skill cannot be
-created or changed by accident. The hook runs in PowerShell 7 and fails closed (`onFailure: block`): where it
+created or changed by accident. The hook is a PowerShell script and fails closed (`onFailure: block`): where it
 cannot run, every write of the file tools in this repository is refused. Neither sees shell commands, and
 neither applies in sessions opened in other projects.
 
 ## Install on a machine
 
 Besides Claude Code 2.1.295 or later (its `onFailure: block` is what makes a guard hook that cannot start
-block the call) and git, a machine needs `pwsh` (PowerShell 7) for `sync.ps1` and for this repository's scope
-hook, and Python 3.9 or later that starts as
-`python` from the PATH. `team-lead` runs its tool as `python "${CLAUDE_SKILL_DIR}/scripts/ai_team.py"`, and each
-agent type runs the guard as `python "$HOME/.claude/skills/team-lead/scripts/ai_team_guard.py"`. The hook finds
-its script under `$HOME/.claude`, so the team has to be installed there, which is where `sync.ps1` puts it. When
-`python` is missing or the path is wrong, the hook cannot start, and Claude Code blocks every call it guards.
+block the call) and git, a machine needs PowerShell for `sync.ps1` and for this repository's scope hook, and
+Python 3.9 or later that starts as `python` from the PATH. The two PowerShell scripts are written for
+PowerShell 7 (`pwsh`) and for the Windows PowerShell 5.1 that comes with Windows, so Windows needs nothing
+installed for them.
+
+`team-lead` runs its tool as `python "${CLAUDE_SKILL_DIR}/scripts/ai_team.py"`, and each agent type runs the
+guard as `python "$HOME/.claude/skills/team-lead/scripts/ai_team_guard.py"`. The guard's hook finds its script
+under `$HOME/.claude`, so the team has to be installed there, which is where `sync.ps1` puts it. When `python`
+is missing or the path is wrong, the hook cannot start, and Claude Code blocks every call it guards.
 
 ```
 git clone https://github.com/searope/claude-ai-team.git
 cd claude-ai-team
-pwsh ./sync.ps1 install
+./sync.ps1 install
 ```
+
+The last line is for a PowerShell prompt, and so is every `./sync.ps1` line below. From another shell, start
+the script as `pwsh ./sync.ps1 install`, or as `powershell -File sync.ps1 install` on Windows without
+PowerShell 7. Windows PowerShell runs a script only where its execution policy allows local scripts, and that
+holds for the scope hook too.
 
 Then see the guard work once, as "Live check" says.
 
@@ -266,8 +274,8 @@ made and tested here first, and installed last:
    `PIPELINE_AGENTS` in `model.py` does not name, which is why the names are changed there too. A change to a
    project of your own that the test project does not have, such as its `Mock-up` line or a rule of its own
    for a lane, is tried the same way by hand, in a scratch copy of that project.
-3. Run `pwsh ./sync.ps1 check` to see what `install` would change, then `pwsh ./sync.ps1 install`. After a change
-   to a hook, see it work on the live agent type ("Live check").
+3. Run `./sync.ps1 check` to see what `install` would change, then `./sync.ps1 install`. After a change to a
+   hook, see it work on the live agent type ("Live check").
 4. Commit, merge and push.
 
 The tool and the guard are part of `team-lead`: a change to either is a change of that skill, and raises its
@@ -291,8 +299,8 @@ of the markdown ledgers of pipeline 7.x was taken out with `team-lead` 12.0. Whe
 the version it is written for, and `PIPELINE_VERSION` in the tool's `model.py`. `ai_team.py doctor` warns when
 any of the three disagree.
 
-`pwsh ./sync.ps1 save` copies the other way, from `~/.claude` into this repository, and removes here any team file
-that no longer exists there. Use it only to pick up an edit that was made directly in `~/.claude`. On a branch
+`./sync.ps1 save` copies the other way, from `~/.claude` into this repository, and removes here any team file that
+no longer exists there. Use it only to pick up an edit that was made directly in `~/.claude`. On a branch
 with changes that are not installed yet it would overwrite them.
 
 ## Trial run

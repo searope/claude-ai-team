@@ -30,8 +30,9 @@ the only thing that writes there. Follow "Change the team" in `README.md`:
 2. Test them in a scratch project as project-level skills and agent types under other names, with headless
    `claude -p` runs. `python tools/trial.py run` does this on the test project in `test-project/` ("Trial run"
    in `README.md`). It spends model time, so say what a run will cost before you start one.
-3. Install with `pwsh ./sync.ps1 install` only when the user has agreed to go live.
-4. Never run `pwsh ./sync.ps1 save` on a branch with changes that are not installed: it overwrites them.
+3. Install with `./sync.ps1 install` only when the user has agreed to go live. `sync.ps1` runs in PowerShell:
+   in `pwsh`, or in Windows PowerShell where `pwsh` is missing.
+4. Never run `./sync.ps1 save` on a branch with changes that are not installed: it overwrites them.
 
 When the pipeline rules change, raise `Pipeline Version` in the three places "Change the team" in `README.md`
 names: the rules file, step 1 of `Setup` in `team-lead`, and `PIPELINE_VERSION` in the tool's `model.py`.
