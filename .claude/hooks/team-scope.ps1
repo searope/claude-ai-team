@@ -1,9 +1,14 @@
 <#
 PreToolUse hook for Edit, Write and NotebookEdit.
 
-Refuses a write under a skills or agents folder, in ~/.claude or in this
-repository, unless the file belongs to a skill or agent type named in
-team.json. Writes anywhere else are not this hook's concern and pass through.
+The AI team is one plugin: the folder team.json names, in this repository and
+as ~/.claude/skills/<that name>. This hook refuses a write
+- under the plugin's skills or agents folder, unless the file belongs to a
+  skill or agent type named in team.json;
+- anywhere else under ~/.claude/skills or ~/.claude/agents;
+- under a skills or agents folder in this repository's root, where the team
+  was before it was a plugin.
+Writes anywhere else are not this hook's concern and pass through.
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -30,22 +35,47 @@ try {
     $path = [IO.Path]::GetFullPath([IO.Path]::Combine($base, $target))
 
     $repo = Split-Path (Split-Path $PSScriptRoot)
-    foreach ($root in (Join-Path $HOME '.claude'), $repo) {
-        foreach ($kind in 'skills', 'agents') {
-            $dir = (Join-Path $root $kind) + [IO.Path]::DirectorySeparatorChar
-            if (-not $path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase)) { continue }
+    $live = Join-Path $HOME '.claude'
+    $sep = [IO.Path]::DirectorySeparatorChar
+    $anyCase = [StringComparison]::OrdinalIgnoreCase
+    $kinds = 'skills', 'agents'
 
-            $rel = $path.Substring($dir.Length)
-            $team = Get-Content (Join-Path $repo 'team.json') -Raw | ConvertFrom-Json
-            $inTeam = if ($kind -eq 'skills') { ($rel -split '[\\/]')[0] -in $team.skills }
-                      else { $rel -in $team.agents }
-            if ($inTeam) { exit 0 }
-            Deny ("$path is not part of the AI team. Only the skills and agent types named in team.json " +
-                  "may be written here. Adding one needs the user's explicit request; see 'Adding a role' " +
-                  "in README.md.")
+    # Where the path lies, and its parts below that place. Only three places concern this hook, and
+    # team.json is read for no other: a write elsewhere passes even when team.json cannot be read.
+    $place = $null
+    $parts = @()
+    foreach ($kind in $kinds) {
+        $dir = (Join-Path $live $kind) + $sep
+        if ($path.StartsWith($dir, $anyCase)) {
+            $place = "live-$kind"
+            $parts = @($path.Substring($dir.Length) -split '[\\/]')
         }
     }
-    exit 0
+    if ((-not $place) -and $path.StartsWith($repo + $sep, $anyCase)) {
+        $parts = @($path.Substring($repo.Length + 1) -split '[\\/]')
+        if (($parts[0] -in $kinds) -or (($parts.Count -gt 1) -and ($parts[1] -in $kinds))) { $place = 'repo' }
+    }
+    if (-not $place) { exit 0 }
+
+    $team = Get-Content (Join-Path $repo 'team.json') -Raw | ConvertFrom-Json
+    if (-not $team.plugin) { throw 'team.json names no plugin.' }
+
+    $inPlugin = ($place -in 'live-skills', 'repo') -and ($parts[0] -eq $team.plugin)
+    # A folder named skills or agents one level down in the repository, outside the plugin: not the team's.
+    if (($place -eq 'repo') -and (-not $inPlugin) -and ($parts[0] -notin $kinds)) { exit 0 }
+
+    if ($inPlugin) {
+        $inside = @()
+        if ($parts.Count -gt 1) { $inside = @($parts[1..($parts.Count - 1)]) }
+        if ($inside.Count -eq 0) { exit 0 }
+        if ($inside[0] -eq 'skills') { $ok = ($inside.Count -gt 2) -and ($inside[1] -in $team.skills) }
+        elseif ($inside[0] -eq 'agents') { $ok = ($inside.Count -eq 2) -and ($inside[1] -in $team.agents) }
+        else { $ok = $true }
+        if ($ok) { exit 0 }
+    }
+    Deny ("$path is not part of the AI team. The team is the plugin folder '$($team.plugin)', and only the " +
+          "skills and agent types named in team.json may be written there. Adding one needs the user's " +
+          "explicit request; see 'Adding a role' in README.md.")
 } catch {
     Deny "The team-scope hook failed, so the write was refused: $_"
 }

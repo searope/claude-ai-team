@@ -1,15 +1,17 @@
 # Claude AI team
 
-This repository is the saved copy of the AI team: the skills and agent types named in `team.json`, the pipeline
-rules and the project-file template in `skills/team-lead/`, and `sync.ps1`. Sessions here exist to maintain the
-team and to explore ways to improve and extend it.
+This repository is the saved copy of the AI team. The team is one Claude Code plugin, the folder `ai-team/`:
+the skills and agent types named in `team.json`, the guard's hook, and the pipeline rules and the project-file
+template in `ai-team/skills/team-lead/`. Beside it are `sync.ps1` and the tools that test the team. Sessions
+here exist to maintain the team and to explore ways to improve and extend it.
 
 ## Scope
 
-- Work only on the team's skills and agent types, the pipeline rules, `sync.ps1`, and this repository's own files.
-- Change nothing else under `~/.claude/skills` or `~/.claude/agents`. `~/.claude/skills/synced` belongs to the
-  desktop app. Its skills may be read and called by name, such as `anthropic-skills:skill-creator`, but never
-  edited or copied into this repository.
+- Work only on the team's skills and agent types, the pipeline rules, `sync.ps1`, and this repository's own
+  files.
+- Change nothing under `~/.claude/skills` or `~/.claude/agents` but the installed plugin, and that only
+  through `sync.ps1`. `~/.claude/skills/synced` belongs to the desktop app. Its skills may be read and called
+  by name, such as `anthropic-skills:skill-creator`, but never edited or copied into this repository.
 - `.claude/hooks/team-scope.ps1` enforces this for the file tools. Do not work around it with shell commands.
 
 ## Improving and extending the team
@@ -21,13 +23,13 @@ team and to explore ways to improve and extend it.
 
 ## Where edits go
 
-The live copies are in `~/.claude/skills` and `~/.claude/agents`. A file there takes effect at once in every
-project that uses the team, including features in flight, and projects hold no copy of the rules. So do not edit
-the live copies. The deny rules in `.claude/settings.json` refuse that to the file tools, and `sync.ps1 install` is
+The live copy is the folder `~/.claude/skills/ai-team`. A file there takes effect at once in every project
+that uses the team, including features in flight, and projects hold no copy of the rules. So do not edit
+the live copy. The deny rules in `.claude/settings.json` refuse that to the file tools, and `sync.ps1 install` is
 the only thing that writes there. Follow "Change the team" in `README.md`:
 
 1. Edit the files in this repository, on a branch.
-2. Test them in a scratch project as project-level skills and agent types under other names, with headless
+2. Test them in a scratch project as a copy of the plugin under another name, with headless
    `claude -p` runs. `python tools/trial.py run` does this on the test project in `test-project/` ("Trial run"
    in `README.md`). It spends model time, so say what a run will cost before you start one.
 3. Install with `./sync.ps1 install` only when the user has agreed to go live. `sync.ps1` runs in PowerShell:
@@ -38,3 +40,7 @@ When the pipeline rules change, raise `Pipeline Version` in the three places "Ch
 names: the rules file, step 1 of `Setup` in `team-lead`, and `PIPELINE_VERSION` in the tool's `model.py`.
 `ai_team.py doctor` warns when they disagree. When a skill changes, raise its `metadata.version`. Keep existing
 ledgers and handoffs readable.
+
+Claude Code knows the plugin's skills and agent types as `ai-team:<name>`. A stage skill that names an agent
+type Claude Code does not know runs without an error as a general agent, with every tool and outside the
+guard. So after a change to a name, run `ai_team.py doctor` and the tool's tests, which hold each name.
