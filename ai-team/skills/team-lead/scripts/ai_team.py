@@ -94,6 +94,36 @@ def _guard_hook(path: str) -> str:
     return ""
 
 
+def _short_name(plugin_root: str) -> str:
+    """What is wrong with the SKILL.md at the plugin's root, or "" when it stands as it should.
+
+    Where the plugin is installed as a folder of ~/.claude/skills, Claude Code reads that file as a skill
+    by the folder's name, so the owner types `/<plugin>`. It only starts team-lead: the model is not to
+    choose it, it has to name team-lead the way Claude Code knows it, and it runs on team-lead's model,
+    or one start would load the session on two models."""
+    lead = model.qualified("team-lead")
+    fm = _frontmatter(os.path.join(plugin_root, "SKILL.md"))
+    if not fm.get("_text"):
+        return (f"the plugin has no SKILL.md at its root, so /{model.PLUGIN} starts nothing: /{lead} is the "
+                f"only command")
+    body = fm["_text"].split("\n---", 1)[-1]
+    if f"`{lead}`" not in body or f"Skill({lead})" not in fm["_text"]:
+        return (f"the SKILL.md at the plugin's root does not start `{lead}`, or is not allowed to: "
+                f"/{model.PLUGIN} would not start team-lead")
+    if fm.get("disable-model-invocation") != "true":
+        return ("the SKILL.md at the plugin's root does not set disable-model-invocation: true, so the model "
+                "can choose it in place of team-lead")
+    if "name" in fm:
+        return ("the SKILL.md at the plugin's root sets a name: its command is the name of the plugin's "
+                "folder, and a name of its own can hide another command")
+    lead_fm = _frontmatter(os.path.join(plugin_root, "skills", "team-lead", "SKILL.md"))
+    differ = [key for key in ("argument-hint", "model", "effort") if fm.get(key) != lead_fm.get(key)]
+    if differ:
+        return (f"the SKILL.md at the plugin's root and team-lead's SKILL.md differ in {', '.join(differ)}: "
+                f"/{model.PLUGIN} is to start as /{lead} does")
+    return ""
+
+
 def cmd_doctor(args):
     root = find_root(args.root)
     warnings, facts = [], {}
@@ -182,6 +212,9 @@ def cmd_doctor(args):
     guard_hook = _guard_hook(os.path.join(plugin_root, "hooks", "hooks.json"))
     if guard_hook:
         warnings.append(guard_hook)
+    short_name = _short_name(plugin_root)
+    if short_name:
+        warnings.append(short_name)
     emit({"ok": not warnings, "warnings": warnings, "facts": facts})
 
 

@@ -240,7 +240,8 @@ def copy_team(work: Work, stage_model: Optional[str] = None) -> int:
                 if found != 1:
                     raise SystemExit(f'{PLUGIN}/{model_py} does not hold one line `PLUGIN = "{PLUGIN}"`, which '
                                      f"the trial's copy changes")
-            elif stage_model and rel.startswith("skills/") and rel.endswith("/SKILL.md"):
+            elif stage_model and (rel == "SKILL.md" or rel.startswith("skills/") and rel.endswith("/SKILL.md")):
+                # The root's SKILL.md is team-lead's short name, on team-lead's model: `doctor` holds it.
                 text = re.sub(r"^model:.*$", f"model: {stage_model}", text, count=1, flags=re.MULTILINE)
             write(os.path.join(work.plugin, *rel.split("/")), text)
             seen.add(rel)
@@ -875,8 +876,8 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
             "; ".join(wrong + ["not used: " + ", ".join(absent)] if absent else wrong) or ", ".join(seen))
         # The installed team is the same plugin under its own name, and before it was a plugin its skills and
         # agent types had their bare names. A session may know it beside the copy; what counts is that nothing
-        # of it was started.
-        bare = set(SKILLS) | {name[:-3] for name in _TEAM["agents"]}
+        # of it was started. The plugin's name alone is the installed team's short name of team-lead.
+        bare = set(SKILLS) | {name[:-3] for name in _TEAM["agents"]} | {PLUGIN}
         live = sorted({n for n in called | set(started.values()) if n and (n.startswith(PLUGIN + ":") or n in bare)})
         add("nothing of the installed team was started", not live, "started: " + ", ".join(live) if live
             else f"no skill and no agent type by a name of the plugin {PLUGIN}, or by a bare name of the team")

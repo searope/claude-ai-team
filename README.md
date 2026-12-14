@@ -17,7 +17,8 @@ feature needs them, and the second review when the project turns it on.
   folder; the skills that run isolated get their access from their agent type. And `second-reviewer` reads the
   audit protocol of `security-reviewer` from that skill's file, so that the two reviews audit alike.
 - The nine specialist skills are hidden from the slash-command menu, with `user-invocable: false` in their
-  frontmatter. `/ai-team:team-lead` is the only command of the team that you type; it calls the others. The
+  frontmatter. `/ai-team:team-lead` is the only command of the team that you type; it calls the others.
+  `/ai-team` is its short name on a machine where the team is installed ("Where the live copy is"). The
   model can still call a hidden skill, and a call that carries no dispatch is refused: by the skill's agent
   type, or by the skill itself where it runs in the conversation. Where no stage is dispatched, the guard also
   lets no isolated agent of the team write in the project.
@@ -96,6 +97,8 @@ feature needs them, and the second review when the project turns it on.
 
 - `ai-team/`: the plugin, which is everything that is installed. `.claude-plugin/plugin.json` gives it its
   name, and the paths below are inside it.
+- `SKILL.md`: the short name of `team-lead`. It does nothing but start `ai-team:team-lead` with the arguments
+  it was given, and only you can start it, not the model.
 - `skills/`: the ten skills. Each `SKILL.md` carries its own version.
   - `team-lead`: the orchestrator. It runs the tool, dispatches the stages and stops for your decisions.
   - `product-manager`, `copywriter`, `ui-designer`, `system-architect`: write the spec, the copy, the UI spec and
@@ -164,8 +167,15 @@ The live copy is one folder, `~/.claude/skills/ai-team/`. Claude Code loads a fo
 place. This repository holds a copy of that folder, `ai-team/`. Changes are made here, tested, and then
 installed there.
 
-`sync.ps1` touches only the plugin's own two files and the skills and agent types named in `team.json`. It
-never reads or copies anything else in `~/.claude`, such as other skills, credentials or transcripts.
+`sync.ps1` touches only the plugin's own three files and the skills and agent types named in `team.json`.
+It never reads or copies anything else in `~/.claude`, such as other skills, credentials or transcripts.
+
+A folder in `~/.claude/skills/` is a skill folder first, so Claude Code reads the `SKILL.md` at the plugin's
+root as a skill by the folder's name: `/ai-team`. That is the short name of `/ai-team:team-lead`, and it takes
+the same arguments. It exists only in this kind of install. Where the plugin is loaded another way, with
+`--plugin-dir` as a trial does or from a marketplace, Claude Code does not read that file, and
+`/ai-team:team-lead` is the command. A skill of the plugin has no bare name either way: `/team-lead` alone
+starts nothing. `ai_team.py doctor` warns when the file is missing or no longer starts `team-lead`.
 
 Until `team-lead` 13.0 the team was not a plugin: its ten skills lay in `~/.claude/skills/` and its three
 agent types in `~/.claude/agents/`. Left beside the plugin they give Claude Code every skill twice.
@@ -238,8 +248,9 @@ holds for the scope hook too.
 
 Then see the guard work once, as "Live check" says.
 
-In any project, start a feature with `/ai-team:team-lead <description>` or `/ai-team:team-lead <issue
-number>`; an issue is read with `gh`. On its first run in a project `team-lead` sets the project up:
+In any project, start a feature with `/ai-team <description>` or `/ai-team <issue number>`; an issue is
+read with `gh`. `/ai-team:team-lead` is the same command by its full name, and this README uses that one.
+On its first run in a project `team-lead` sets the project up:
 
 - It creates the project file with `worktree only` on its `Workflow` line, so every feature gets a worktree of
   its own, and works out what a worktree needs besides the files git tracks.

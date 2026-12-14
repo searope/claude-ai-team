@@ -1,8 +1,9 @@
 # Claude AI team
 
 This repository is the saved copy of the AI team. The team is one Claude Code plugin, the folder `ai-team/`:
-the skills and agent types named in `team.json`, the guard's hook, and the pipeline rules and the project-file
-template in `ai-team/skills/team-lead/`. Beside it are `sync.ps1` and the tools that test the team. Sessions
+the skills and agent types named in `team.json`, the guard's hook, the `SKILL.md` at its root that gives
+`team-lead` the short name `/ai-team`, and the pipeline rules and the project-file template in
+`ai-team/skills/team-lead/`. Beside it are `sync.ps1` and the tools that test the team. Sessions
 here exist to maintain the team and to explore ways to improve and extend it.
 
 ## Scope

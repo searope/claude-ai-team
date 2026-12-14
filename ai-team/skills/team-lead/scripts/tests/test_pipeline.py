@@ -1479,6 +1479,41 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(agent.get("name"), model.bare(st.agent))
             self.assertNotIn("hooks", agent)
 
+    def test_doctor_reads_the_short_name_at_the_plugins_root(self):
+        import ai_team
+        lead = model.qualified("team-lead")
+        self.assertEqual(ai_team._short_name(self.PLUGIN_ROOT), "")
+        with open(os.path.join(self.PLUGIN_ROOT, "SKILL.md"), encoding="utf-8") as fh:
+            good = fh.read()
+        lead_file = os.path.join(self.PLUGIN_ROOT, "skills", "team-lead", "SKILL.md")
+        lead_fm = ai_team._frontmatter(lead_file)
+        self.assertIn("$ARGUMENTS", good)
+
+        def said(text, lead_text=None):
+            with tempfile.TemporaryDirectory(prefix="ai-team-short-") as tmp:
+                os.makedirs(os.path.join(tmp, "skills", "team-lead"))
+                if lead_text is None:
+                    shutil.copy(lead_file, os.path.join(tmp, "skills", "team-lead"))
+                else:
+                    with open(os.path.join(tmp, "skills", "team-lead", "SKILL.md"), "w", encoding="utf-8") as fh:
+                        fh.write(lead_text)
+                if text is not None:
+                    with open(os.path.join(tmp, "SKILL.md"), "w", encoding="utf-8", newline="\n") as fh:
+                        fh.write(text)
+                return ai_team._short_name(tmp)
+
+        self.assertEqual(said(good), "")
+        # The owner types the same arguments after either name, and one start runs on one model.
+        for key in ("argument-hint", "model", "effort"):
+            self.assertTrue(lead_fm.get(key), key)
+            other = lead_fm["_text"].replace(f"{key}: ", f"{key}: other ", 1)
+            self.assertIn(f"differ in {key}", said(good, other), key)
+        self.assertIn("no SKILL.md at its root", said(None))
+        self.assertIn("does not start", said(good.replace(f"`{lead}`", "`team-lead`")))
+        self.assertIn("does not start", said(good.replace(f"Skill({lead})", "Skill")))
+        self.assertIn("disable-model-invocation", said(good.replace("disable-model-invocation: true\n", "")))
+        self.assertIn("sets a name", said(good.replace("---\n", "---\nname: lead\n", 1)))
+
     def test_doctor_reads_the_plugins_guard_hook(self):
         import ai_team
         good = {"hooks": {"PreToolUse": [{"matcher": "|".join(ai_team.GUARD_TOOLS), "hooks": [

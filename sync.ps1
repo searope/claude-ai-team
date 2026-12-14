@@ -38,8 +38,9 @@ foreach ($name in @($Plugin) + $Skills + $Agents) {
 if (-not $Skills -or -not $Agents) { throw 'team.json names no skills or no agent types. Nothing was done.' }
 if ($Plugin -in $Skills) { throw "team.json gives the plugin the name of one of its skills, '$Plugin'. Nothing was done." }
 
-# The plugin's own files, beside its skills and agent types.
-$PluginFiles = '.claude-plugin/plugin.json', 'hooks/hooks.json'
+# The plugin's own files, beside its skills and agent types. SKILL.md at the root is the short name
+# of team-lead: installed as a folder of ~/.claude/skills, the plugin's name alone is a command.
+$PluginFiles = '.claude-plugin/plugin.json', 'hooks/hooks.json', 'SKILL.md'
 
 # The roster entries that have no file under a root.
 function Get-MissingEntries([string]$Root) {
