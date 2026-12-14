@@ -3,9 +3,9 @@
 Feature work in this project runs through the AI team pipeline.
 
 - Start a new feature or a behaviour-changing fix with
-  `/team-lead <description>`, and continue one with
-  `/team-lead <feature-slug>`. Do not write code, tests or infrastructure
-  for such work outside the pipeline.
+  `/ai-team:team-lead <description>`, and continue one with
+  `/ai-team:team-lead <feature-slug>`. Do not write code, tests or
+  infrastructure for such work outside the pipeline.
 
 The pipeline rules ship with the `team-lead` skill and are read from there.
 This file holds only what is specific to this project.

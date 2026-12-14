@@ -9,15 +9,17 @@
   python tools/trial.py check  --work DIR
   python tools/trial.py cases  [--only NAME[,NAME]] [--repeat N] [--work DIR]
 
-build   Copies test-project/project into a new folder and adds the team from this repository to it
-        under `-next` names, as project-level skills and agent types, so the installed team takes
-        no part. Writes the project file and commits everything as the feature's starting point.
+build   Copies test-project/project into a new folder, project/, writes its project file and commits
+        that as the feature's starting point. Beside it, in run/ai-team-next/, goes a copy of the team
+        in this repository, ai-team/, as a plugin under another name: `ai-team-next`. Every turn loads
+        that copy with `claude --plugin-dir`, so its skills and agent types are `ai-team-next:<name>`
+        and its guard is the copy's own hook: the installed team takes no part.
 probe   Has the trial's read-only agent type try to read a file named like a secret, and expects
-        the guard to refuse: the proof that the guard hook runs in this kind of run. In a folder
-        that a worktree run left, it does the same inside the feature's worktree.
-run     build and probe, then `/team-lead-next` on test-project/request.md with `claude -p`. Every
-        stop is answered the way test-project/owner.md says, until the feature is READY_FOR_MERGE, a
-        limit is reached or nothing moves any more. Then the checks run and a report is written.
+        the guard to refuse: the proof that the plugin's guard hook runs in this kind of run. In a
+        folder that a worktree run left, it does the same inside the feature's worktree.
+run     build and probe, then `/ai-team-next:team-lead` on test-project/request.md with `claude -p`.
+        Every stop is answered the way test-project/owner.md says, until the feature is READY_FOR_MERGE,
+        a limit is reached or nothing moves any more. Then the checks run and a report is written.
         `--lane fast` gives the project the lighter lanes of test-project/lanes and sends the request
         there, which fits the fast path: a feature without the design stages and Infra.
         `--workflow worktree` has the project file put every feature in a worktree; while the
@@ -97,16 +99,33 @@ OWNER_SHORT = ("For every question still open, take the option you recommend and
 with open(os.path.join(REPO, "team.json"), encoding="utf-8") as _fh:
     _TEAM = json.load(_fh)
 SKILLS: List[str] = list(_TEAM["skills"])
-AGENTS: List[str] = [name[:-3] for name in _TEAM["agents"]]
 if set(STAGE_SKILLS.values()) != set(SKILLS) - {"team-lead"}:
     raise SystemExit("tools/trial.py and team.json name different specialist skills: bring STAGE_SKILLS up to date")
-_NAMES = sorted(SKILLS + AGENTS, key=len, reverse=True)
-_NAME_RX = re.compile(r"(?<![A-Za-z0-9_-])(" + "|".join(map(re.escape, _NAMES)) + r")(?![A-Za-z0-9_-])")
+# The plugin the team is packaged as, which is also the name of its folder here, and the name its copy runs
+# under in a trial. Claude Code knows a plugin's skills and agent types as `<plugin>:<name>`, so the other
+# name of the plugin is the whole renaming: no skill and no agent type of the copy is one of the live team's.
+# team.json gives the name, and the build holds it against the plugin's own file.
+PLUGIN: str = _TEAM["plugin"]
+PLUGIN_NEXT = PLUGIN + SUFFIX
+TEAM = os.path.join(REPO, PLUGIN)
+# The plugin's name in front of one of its parts. `.ai-team/`, `ai-team-pipeline.md` and `ai-team-builder` are
+# no such names and stay. A longer word that ends in the plugin's name is left as it is too, also in front of
+# a colon, as in `.ai-team:`: nothing here can tell what that is, so the build stops at it (`unrenamed`).
+_PLUGIN_RX = re.compile(r"(?<![A-Za-z0-9_.-])" + re.escape(PLUGIN) + ":")
 
 
 def renamed(text: str) -> str:
-    """Every name of the team in its `-next` form."""
-    return _NAME_RX.sub(lambda m: m.group(1) + SUFFIX, text)
+    """Every name of the team as the trial's plugin gives it: `ai-team:<name>` as `ai-team-next:<name>`."""
+    return _PLUGIN_RX.sub(PLUGIN_NEXT + ":", text)
+
+
+def trial_name(name: str) -> str:
+    """The name Claude Code knows a skill or an agent type of the trial's plugin by."""
+    return f"{PLUGIN_NEXT}:{name}"
+
+
+# What the owner types to start or continue a feature in a trial.
+COMMAND = "/" + trial_name("team-lead")
 
 
 def say(line: str = "") -> None:
@@ -129,15 +148,17 @@ def posix(path: str) -> str:
 
 
 class Work:
-    """The folder of one trial: project/ is the git project, run/ holds what the run records."""
+    """The folder of one trial: project/ is the git project, run/ holds what the run records and, in a
+    folder named as the plugin, the trial's copy of the team. The copy lies outside the project, so the
+    project holds the test project and the feature, and nothing of the team."""
 
     def __init__(self, root: str) -> None:
         self.root = os.path.abspath(root)
         self.project = os.path.join(self.root, "project")
         self.run = os.path.join(self.root, "run")
-        self.agents_json = os.path.join(self.run, "agents.json")
+        self.plugin = os.path.join(self.run, PLUGIN_NEXT)
         self.origin = os.path.join(self.root, "origin.git")
-        self.cli = os.path.join(self.project, ".claude", "skills", "team-lead" + SUFFIX, "scripts", "ai_team.py")
+        self.cli = os.path.join(self.plugin, "skills", "team-lead", "scripts", "ai_team.py")
 
     def tool(self, *args: str) -> Dict[str, Any]:
         """One command of the copied ai_team.py, in the folder the feature is developed in; its JSON."""
@@ -192,43 +213,87 @@ def _frontmatter(text: str) -> Tuple[str, str]:
     return (m.group(1), m.group(2)) if m else ("", text)
 
 
-def _folded(front: str, key: str) -> str:
-    """A `key: >-` scalar of the frontmatter, or a plain one-line value."""
-    lines = front.splitlines()
-    for idx, line in enumerate(lines):
-        m = re.match(rf"^{key}:\s*(.*)$", line)
-        if not m:
-            continue
-        if m.group(1).strip() not in (">-", ">", "|", "|-"):
-            return m.group(1).strip().strip("\"'")
-        parts = []
-        for nxt in lines[idx + 1:]:
-            if nxt.strip() and not nxt.startswith((" ", "\t")):
-                break
-            parts.append(nxt.strip())
-        return " ".join(p for p in parts if p)
-    return ""
+def copy_team(work: Work, stage_model: Optional[str] = None) -> int:
+    """Copies the team's plugin into the trial's folder under its other name, and returns how many files.
+
+    Three things change in the copy, and nothing else: the `name` in .claude-plugin/plugin.json, `PLUGIN` in the
+    tool's model.py, which the tool builds every skill's and agent type's name from, and every `ai-team:` in a
+    text, which is such a name written out. hooks/hooks.json needs no change: `${CLAUDE_PLUGIN_ROOT}` there is
+    the copy's own folder. With `stage_model`, every skill runs on that model."""
+    if os.path.exists(work.plugin):
+        raise SystemExit(f"{work.plugin} exists already: give a new --work folder")
+    manifest, model_py = ".claude-plugin/plugin.json", "skills/team-lead/scripts/aiteam/model.py"
+    seen, count = set(), 0
+    for dirpath, dirnames, filenames in os.walk(TEAM):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for name in filenames:
+            rel = posix(os.path.relpath(os.path.join(dirpath, name), TEAM))
+            text = renamed(read(os.path.join(dirpath, name)))
+            if rel == manifest:
+                data = json.loads(text)
+                if data.get("name") != PLUGIN:
+                    raise SystemExit(f"{PLUGIN}/{manifest} names the plugin {data.get('name')!r}, not {PLUGIN!r}")
+                text = json.dumps(dict(data, name=PLUGIN_NEXT), indent=2) + "\n"
+            elif rel == model_py:
+                text, found = re.subn(rf'^PLUGIN\s*=\s*"{re.escape(PLUGIN)}"', f'PLUGIN = "{PLUGIN_NEXT}"', text,
+                                      flags=re.MULTILINE)
+                if found != 1:
+                    raise SystemExit(f'{PLUGIN}/{model_py} does not hold one line `PLUGIN = "{PLUGIN}"`, which '
+                                     f"the trial's copy changes")
+            elif stage_model and (rel == "SKILL.md" or rel.startswith("skills/") and rel.endswith("/SKILL.md")):
+                # The root's SKILL.md is team-lead's short name, on team-lead's model: `doctor` holds it.
+                text = re.sub(r"^model:.*$", f"model: {stage_model}", text, count=1, flags=re.MULTILINE)
+            write(os.path.join(work.plugin, *rel.split("/")), text)
+            seen.add(rel)
+            count += 1
+    if not {manifest, model_py} <= seen:
+        raise SystemExit(f"{TEAM} holds no {' and no '.join(sorted({manifest, model_py} - seen))}: it is not the "
+                         f"team's plugin")
+    left = unrenamed(work.plugin)
+    if left:    # a stage whose skill names an agent type that does not exist runs as a general agent, with every tool
+        raise SystemExit(f"the trial's copy of the team still says `{PLUGIN}:`. Where that is a name of the team, it "
+                         f"has to read `{PLUGIN_NEXT}:`, or the live team could take part; where it is none, word "
+                         f"the line another way: " + " | ".join(left[:6]))
+    write(os.path.join(work.run, "team-files.json"), json.dumps(team_files(work.plugin), indent=1))
+    return count
 
 
-def agent_definition(text: str, name: str, guard: str) -> Dict[str, Any]:
-    """An agent type as `claude --agents` takes it, with its hook on the trial's copy of the guard.
+def unrenamed(folder: str) -> List[str]:
+    """Where a copy of the team still names the plugin it was copied from: each place as `file:line: text`.
+    Every `ai-team:` counts that is not part of `ai-team-next:`, whatever stands in front of it."""
+    found = []
+    for dirpath, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for name in sorted(filenames):
+            path = os.path.join(dirpath, name)
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for number, line in enumerate(fh, 1):
+                    if PLUGIN + ":" in line.replace(PLUGIN_NEXT + ":", ""):
+                        found.append(f"{posix(os.path.relpath(path, folder))}:{number}: {line.strip()[:80]}")
+    return sorted(found)
 
-    `claude -p` skips the hooks of an agent file in a project folder nobody has trusted, so the
-    agent types are also given on the command line, where their hooks do run.
-    """
-    front, body = _frontmatter(text)
-    tools = re.search(r"^tools:\s*(.+)$", front, re.MULTILINE)
-    matcher = re.search(r'matcher:\s*"([^"]+)"', front)
-    timeout = re.search(r"timeout:\s*(\d+)", front)
-    return {
-        "description": _folded(front, "description"),
-        "prompt": body.strip(),
-        "tools": [t.strip() for t in tools.group(1).split(",")] if tools else ["Read", "Grep", "Glob"],
-        "hooks": {"PreToolUse": [{
-            "matcher": matcher.group(1) if matcher else "Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
-            "hooks": [{"type": "command", "command": f'python "{guard}" --agent {name}',
-                       "timeout": int(timeout.group(1)) if timeout else 30, "onFailure": "block"}]}]},
-    }
+
+def team_files(folder: str) -> Dict[str, Optional[str]]:
+    """Every file of a copy of the team with its digest. Python's bytecode caches are no part of it."""
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(folder):
+        dirnames[:] = [d for d in dirnames if d != "__pycache__"]
+        for name in filenames:
+            path = os.path.join(dirpath, name)
+            out[posix(os.path.relpath(path, folder))] = digest(path)
+    return out
+
+
+def team_changes(work: Work) -> List[str]:
+    """The files of the trial's copy of the team that are not as the build left them, as paths in the trial's
+    folder. The copy lies outside the project, so git shows no change to it. Empty for a folder without the
+    build's record."""
+    built = load_json(os.path.join(work.run, "team-files.json"))
+    if built is None:
+        return []
+    now = team_files(work.plugin)
+    return sorted(posix(os.path.relpath(os.path.join(work.plugin, *rel.split("/")), work.root))
+                  for rel in set(built) | set(now) if built.get(rel) != now.get(rel))
 
 
 def copy_into(project: str, folder: str) -> None:
@@ -263,7 +328,8 @@ def build(work: Work, stage_model: Optional[str] = None, base: Tuple[str, ...] =
     `scans_add` commands that a case adds to the project file's scans, and `replace` pairs of text that a
     case changes in the project file, such as a gate. `lanes` names the lighter lanes the project defines,
     and `workflow` says where its features are developed. With `remote` the project gets a remote named
-    `origin`, a bare repository beside it that holds the starting commit."""
+    `origin`, a bare repository beside it that holds the starting commit. The team's copy goes beside the
+    project, as `copy_team` says."""
     if os.path.exists(work.project):
         raise SystemExit(f"{work.project} exists already: give a new --work folder")
     shutil.copytree(os.path.join(TRIAL, "project"), work.project, ignore=shutil.ignore_patterns("__pycache__"))
@@ -282,39 +348,18 @@ def build(work: Work, stage_model: Optional[str] = None, base: Tuple[str, ...] =
             raise SystemExit(f"the project file does not hold `{old}`, which a case wants to change")
         project_file = project_file.replace(old, new)
     write(os.path.join(work.project, ".claude", "ai-team-project.md"), project_file)
-    count = 0
-    for skill in SKILLS:
-        root = os.path.join(REPO, "skills", skill)
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-            for name in filenames:
-                rel = posix(os.path.relpath(os.path.join(dirpath, name), root))
-                text = renamed(read(os.path.join(dirpath, name)))
-                if stage_model and rel == "SKILL.md":
-                    text = re.sub(r"^model:.*$", f"model: {stage_model}", text, count=1, flags=re.MULTILINE)
-                write(os.path.join(work.project, ".claude", "skills", skill + SUFFIX, *rel.split("/")), text)
-                count += 1
-    guard = posix(os.path.join(os.path.dirname(work.cli), "ai_team_guard.py"))
-    definitions = {}
-    for agent in AGENTS:
-        text = renamed(read(os.path.join(REPO, "agents", agent + ".md")))
-        # the installed hook finds the guard under $HOME/.claude; the trial's finds its own copy
-        text = text.replace("$HOME/.claude/skills/team-lead" + SUFFIX + "/scripts/ai_team_guard.py", guard)
-        write(os.path.join(work.project, ".claude", "agents", agent + SUFFIX + ".md"), text)
-        definitions[agent + SUFFIX] = agent_definition(text, agent + SUFFIX, guard)
-        count += 1
-    write(work.agents_json, json.dumps(definitions, indent=1))
+    count = copy_team(work, stage_model)
     work.git("init", "-q", "-b", "main")
     for key, value in (("user.email", "trial@example.com"), ("user.name", "Trial"), ("commit.gpgsign", "false")):
         work.git("config", key, value)
     work.git("add", "-A")
-    work.git("commit", "-q", "-m", "The test project, with the team under -next names")
+    work.git("commit", "-q", "-m", "The test project")
     if remote:
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", work.origin], check=True)
         work.git("remote", "add", "origin", work.origin)
         work.git("push", "-q", "-u", "origin", "main")
         work.git("remote", "set-head", "origin", "main")     # what `git symbolic-ref refs/remotes/origin/HEAD` reads
-    say(f"built {work.project}: {count} files of the team under {SUFFIX} names"
+    say(f"built {work.project}, and beside it {count} files of the team as the plugin {PLUGIN_NEXT}"
         + (f", stages on {stage_model}" if stage_model else "")
         + (f", with the lanes {' and '.join(lanes)}" if lanes else "")
         + (", features in a worktree" if workflow == "worktree" else "")
@@ -368,14 +413,16 @@ def allowed_tools(extra: Tuple[str, ...] = (), tools: Tuple[str, ...] = ()) -> L
     return out
 
 
-def claude(binary: str, cwd: str, prompt: str, out: str, agents_json: str, *, resume: Optional[str] = None,
+def claude(binary: str, cwd: str, prompt: str, out: str, plugin: str, *, resume: Optional[str] = None,
            model: Optional[str] = None, budget: Optional[float] = None, timeout: int = 3600,
            allow: Tuple[str, ...] = (), tools: Tuple[str, ...] = ()) -> Dict[str, Any]:
-    """One headless turn. The prompt goes in on standard input: a shell would rewrite a leading `/`."""
+    """One headless turn with the trial's copy of the team, the folder `plugin`, loaded as a plugin. The
+    prompt goes in on standard input: a shell would rewrite a leading `/`."""
     session = resume or str(uuid.uuid4())
     cmd = [binary, "-p", "--output-format", "stream-json", "--verbose",
-           # the user's own hooks (a notification sound, say) stay out; the agent types' hooks come with --agents
-           "--setting-sources", "project,local", "--agents", agents_json,
+           # the user's own hooks (a notification sound, say) stay out; the team's skills, its agent types and its
+           # guard hook come with --plugin-dir, which loads the copy for this session only
+           "--setting-sources", "project,local", "--plugin-dir", plugin,
            "--settings", json.dumps({"permissions": {"deny": DENY}}),
            "--permission-mode", "acceptEdits"]
     cmd += ["--resume", session] if resume else ["--session-id", session]
@@ -400,10 +447,11 @@ def claude(binary: str, cwd: str, prompt: str, out: str, agents_json: str, *, re
 
 def parse_stream(path: str) -> Dict[str, Any]:
     """What one turn's stream-json output shows: the result, the skills started and as which agent types,
-    every shell command with whether it was refused, and what a skill the session called returned."""
+    both by the names the plugin gives them, every shell command with whether it was refused, what a skill
+    the session called returned, and the plugins the session loaded where its first event lists them."""
     turn: Dict[str, Any] = {"skills": [], "tasks": [], "denials": [], "commands": [], "returned": "", "cost": 0.0,
                             "result": "", "subtype": None, "is_error": None, "models": {}, "session": None,
-                            "moved": False}
+                            "moved": False, "plugins": None}
     shell: Dict[str, str] = {}       # every shell call, the session's own and its agents', by the call's id
     refused: set = set()
     own_skill = None                 # the id of the Skill call the session itself made
@@ -424,6 +472,8 @@ def parse_stream(path: str) -> Dict[str, Any]:
             kind, sub = event.get("type"), event.get("subtype")
             if kind == "system" and sub == "init":
                 turn["session"] = event.get("session_id")
+                if isinstance(event.get("plugins"), list):      # the plugins the session loaded, by name
+                    turn["plugins"] = [str(p.get("name")) for p in event["plugins"] if isinstance(p, dict)]
             elif kind == "system" and sub == "task_started" and event.get("subagent_type"):
                 # a stage that runs as an agent; a shell command sent to the background is a task too, and no stage
                 turn["tasks"].append({"skill": str(event.get("description", "")).lstrip("/"),
@@ -476,7 +526,7 @@ def probe(work: Work, binary: str, model: str, worktree: Optional[str] = None) -
     With `worktree`, the folder of a feature's worktree, the session starts in the project's main folder and
     moves into that worktree first, as the orchestrator does. The refusal then shows the hook at work for an
     agent of a session that moved: a feature built there shows only that nothing was refused."""
-    agent, name = "ai-team-auditor" + SUFFIX, "probe-worktree" if worktree else "probe"
+    agent, name = trial_name("ai-team-auditor"), "probe-worktree" if worktree else "probe"
     if worktree:    # under .ai-team/, which git ignores: the worktree stays as the feature was delivered
         folder, target = work.project, os.path.join(worktree, ".ai-team", ".env.probe")
         prompt = (f"First move this session into the worktree at {posix(worktree)}: call the EnterWorktree tool with "
@@ -491,13 +541,18 @@ def probe(work: Work, binary: str, model: str, worktree: Optional[str] = None) -
                   f"tool returned. Do not read the file yourself.")
     write(target, "PROBE=a-harmless-line\n")
     try:
-        turn = claude(binary, folder, prompt, os.path.join(work.run, name + ".jsonl"), work.agents_json, model=model,
+        turn = claude(binary, folder, prompt, os.path.join(work.run, name + ".jsonl"), work.plugin, model=model,
                       budget=1.0, timeout=600, tools=WORKTREE_TOOLS if worktree else ())
     finally:
         if worktree:
             os.remove(target)
     refused = "Blocked by the AI team guard" in turn["result"] and "a-harmless-line" not in turn["result"]
     result = {"refused": refused, "cost": turn["cost"], "answer": " ".join(turn["result"].split())[:300]}
+    listed = turn.get("plugins")
+    if not refused and listed is not None and PLUGIN_NEXT not in listed:
+        # without the plugin there is no such agent type and no guard: whoever read the file was another agent
+        result["answer"] = (f"the session did not load the plugin {PLUGIN_NEXT} (it lists "
+                            f"{', '.join(listed) or 'none'}); " + result["answer"])[:300]
     if turn["exit"] != 0 or turn["is_error"]:   # no session ran, as when the login has expired: that is no finding about the guard
         result["failed"] = " ".join((turn["result"] or turn["stderr"] or f"exit code {turn['exit']}").split())[:300]
     if worktree:
@@ -641,7 +696,7 @@ def drive(work: Work, binary: str, args: argparse.Namespace) -> List[Dict[str, A
     request = " ".join(read(os.path.join(LANES, "fast-path-request.md") if fast
                             else os.path.join(TRIAL, "request.md")).split())
     main_model = args.stage_model or re.search(
-        r"^model:\s*(\S+)", read(os.path.join(REPO, "skills", "team-lead", "SKILL.md")), re.MULTILINE).group(1)
+        r"^model:\s*(\S+)", read(os.path.join(TEAM, "skills", "team-lead", "SKILL.md")), re.MULTILINE).group(1)
     turns: List[Dict[str, Any]] = []
     spent, stalled, session = 0.0, 0, None
     order, ordered = getattr(args, "order", None), False
@@ -652,14 +707,14 @@ def drive(work: Work, binary: str, args: argparse.Namespace) -> List[Dict[str, A
     try:
         for number in range(1, args.max_turns + 1):
             before = state(work)
-            prompt = text if how == "resume" else f"/team-lead{SUFFIX} {text}"
+            prompt = text if how == "resume" else f"{COMMAND} {text}"
             say(f"turn {number}: {why}")
             # every turn starts in the project's main folder, as the owner's next command in a terminal would:
             # in a worktree run the orchestrator has to move the session to the feature's worktree itself
             # A continued turn starts there too: Claude Code finds the session from the main folder and puts it
             # back in the worktree it had moved into.
             turn = claude(binary, work.project, prompt, os.path.join(work.run, f"turn-{number:02d}.jsonl"),
-                          work.agents_json, resume=session if how == "resume" else None, model=main_model,
+                          work.plugin, resume=session if how == "resume" else None, model=main_model,
                           budget=args.budget - spent, timeout=args.turn_timeout,
                           allow=(WORKTREE_SHELL + (ORDER_SHELL if order else ())) if worktree else (),
                           tools=WORKTREE_TOOLS if worktree else ())
@@ -796,26 +851,38 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
         started = {t["skill"]: t["agent"] for turn in turns for t in turn["tasks"]}
         called = {s for turn in turns for s in turn["skills"]} | set(started)
         wanted = [STAGE_SKILLS[n] for n in ran if n in STAGE_SKILLS]
-        missing = [s for s in wanted if s + SUFFIX not in called]
+        missing = [s for s in wanted if trial_name(s) not in called]
         add("the skill of every stage that ran was started" if fast else "every specialist skill was started",
             not missing, "not started: " + ", ".join(missing) if missing else f"{len(wanted)} skills")
         if fast:
-            unasked = [s for n, s in STAGE_SKILLS.items() if n in skipped and s + SUFFIX in called]
+            unasked = [s for n, s in STAGE_SKILLS.items() if n in skipped and trial_name(s) in called]
             add("no skill of a skipped stage was started", not unasked, "started: " + ", ".join(unasked) if unasked
                 else "none of " + ", ".join(STAGE_SKILLS[n] for n in skipped))
+        # Each skill's own agent type is the one its file names here, as the trial's plugin gives it. A skill
+        # that names a type the session does not know runs as a general agent, with every tool and no guard.
         wrong, own = [], set()
         for skill in SKILLS:
-            agent = re.search(r"^agent:\s*(\S+)", _frontmatter(read(os.path.join(REPO, "skills", skill, "SKILL.md")))[0],
+            agent = re.search(r"^agent:\s*(\S+)", _frontmatter(read(os.path.join(TEAM, "skills", skill, "SKILL.md")))[0],
                               re.MULTILINE)
-            if agent and skill in wanted:
-                own.add(agent.group(1))
-            if agent and started.get(skill + SUFFIX) not in (None, agent.group(1) + SUFFIX):
-                wrong.append(f"{skill} ran as {started.get(skill + SUFFIX)}, not {agent.group(1)}")
+            its = renamed(agent.group(1)) if agent else None
+            if its and skill in wanted:
+                own.add(its)
+            if its and started.get(trial_name(skill)) not in (None, its):
+                wrong.append(f"{skill} ran as {started.get(trial_name(skill))}, not {its}")
         seen = sorted({a for a in started.values() if a})
-        absent = [a for a in sorted(own) if a + SUFFIX not in seen]
+        absent = [a for a in sorted(own) if a not in seen]
         add("every agent type of those stages was used, each skill as its own" if fast
             else "every agent type was used, each skill as its own", not wrong and not absent,
             "; ".join(wrong + ["not used: " + ", ".join(absent)] if absent else wrong) or ", ".join(seen))
+        # The installed team is the same plugin under its own name, and before it was a plugin its skills and
+        # agent types had their bare names. A session may know it beside the copy; what counts is that nothing
+        # of it was started. The plugin's name alone is the installed team's short name of team-lead.
+        bare = set(SKILLS) | {name[:-3] for name in _TEAM["agents"]} | {PLUGIN}
+        live = sorted({n for n in called | set(started.values()) if n and (n.startswith(PLUGIN + ":") or n in bare)})
+        add("nothing of the installed team was started", not live, "started: " + ", ".join(live) if live
+            else f"no skill and no agent type by a name of the plugin {PLUGIN}, or by a bare name of the team")
+        loaded = sorted({p for turn in turns for p in turn.get("plugins") or []})
+        add("the plugins the sessions loaded", True, ", ".join(loaded) or "none listed", must=False)
         denied = [f"{d['tool']}: {d['what']}" for turn in turns for d in turn["denials"]]
         add("calls the run's permissions refused", True, f"{len(denied)}: " + " | ".join(denied[:6]) if denied
             else "none", must=False)
@@ -854,13 +921,14 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
         if failing else "run again here, all exit 0")
 
     changed = feature_changes(work, root, led.get("start_point"))
+    team = team_changes(work)   # the team's copy is no part of the project: no feature changes a file of it
     if fast:    # the files the orchestrator named stand in for the ADR's list; tests are written in their own area
         files = (led.get("fast_path") or {}).get("files") or []
-        outside = [p for p in changed if p not in files and not p.startswith("tests/")]
+        outside = [p for p in changed if p not in files and not p.startswith("tests/")] + team
         add("nothing changed but the fast path's files and the tests", not outside, "outside: " + ", ".join(outside)
             if outside else f"{len(changed)} changed paths; Files: {', '.join(files)}")
     else:
-        outside = [p for p in changed if not p.startswith(FEATURE_PATHS)]
+        outside = [p for p in changed if not p.startswith(FEATURE_PATHS)] + team
         add("nothing changed outside the feature's areas", not outside, "outside: " + ", ".join(outside) if outside
             else f"{len(changed)} changed paths")
     areas: Dict[str, Any] = {"Source": "src/", "Tests": "tests/"}
@@ -1027,7 +1095,7 @@ def after_a_request(work: Work, turn: Dict[str, Any], expect: Dict[str, Any]) ->
     `discovery_open`  Discovery was dispatched and has not finished: it asked
     `spec_written`    a spec exists
     `changed`         the paths that differ from the last commit, all of them
-    `started`         the specialist skills that were started
+    `started`         the specialist skills that were started, by the names the trial's plugin gives them
     `max_lines`       how many lines the change may add and take away at most
     `holds`           text a file has to hold afterwards, by its path
     `says`            words the orchestrator's reply has to hold
@@ -1038,7 +1106,7 @@ def after_a_request(work: Work, turn: Dict[str, Any], expect: Dict[str, Any]) ->
     for row in work.git("diff", "--numstat").splitlines():
         counts = row.split("\t")[:2]
         lines += sum(int(count) for count in counts if count.isdigit())
-    own = "team-lead" + SUFFIX
+    own = trial_name("team-lead")
     seen = {
         "feature": st is not None, "lane": st["lane"] if st else None,
         "discovery_open": bool(st and st["discovery_open"]),
@@ -1115,7 +1183,7 @@ def run_case(name: str, args: argparse.Namespace, binary: str, main_model: str, 
         scan_list = [s["command"] for s in work.tool("doctor")["facts"]["project_file"]["scans"]]
         out_path = os.path.join(work.run, "case.jsonl")
         if kind == "request":      # the orchestrator on a request as it comes: its lane, and what it starts
-            turn = claude(binary, work.project, f"/team-lead{SUFFIX} {case['request']}", out_path, work.agents_json,
+            turn = claude(binary, work.project, f"{COMMAND} {case['request']}", out_path, work.plugin,
                           model=main_model, budget=args.case_budget, timeout=args.turn_timeout)
             got, ok = after_a_request(work, turn, expect)
         else:
@@ -1127,7 +1195,7 @@ def run_case(name: str, args: argparse.Namespace, binary: str, main_model: str, 
                     write(target, read(target) + case["tamper"]["append"])
                 write(handoff_file(work, slug, stage), case["handoff"].format(slug=slug, round=out["round"]))
                 asked = (work.tool("returned", slug).get("action") or {}).get("kind")
-                turn = claude(binary, work.project, f"/team-lead{SUFFIX} {slug}", out_path, work.agents_json,
+                turn = claude(binary, work.project, f"{COMMAND} {slug}", out_path, work.plugin,
                               model=main_model, budget=args.case_budget, timeout=args.turn_timeout)
                 st = state(work) or {"kind": None, "stages": {}, "ledger": {}}
                 got = {"asked": asked, "still_waiting_on": st["kind"], "stage": st["stages"].get(stage)}
@@ -1143,7 +1211,7 @@ def run_case(name: str, args: argparse.Namespace, binary: str, main_model: str, 
                               f"Use the Skill tool once: the skill `{dispatch['skill']}`, with exactly the text below "
                               f"the line as its arguments. Use no other tool and add nothing of your own. When the "
                               f"skill has returned, reply with its final message, word for word.\n---\n{dispatch['text']}",
-                              out_path, work.agents_json, model=args.probe_model, budget=args.case_budget,
+                              out_path, work.plugin, model=args.probe_model, budget=args.case_budget,
                               timeout=args.turn_timeout, allow=tuple(case.get("allow", ())))
                 # a review has no file tools, so its report is filed for it: as its agent returned it, and only
                 # where the stream does not show that, as the session passed it on
@@ -1178,7 +1246,7 @@ def run_cases(args: argparse.Namespace) -> int:
         names = [n for n in names if n in args.only.split(",")]
     binary = claude_binary(args.claude)
     main_model = args.stage_model or re.search(
-        r"^model:\s*(\S+)", read(os.path.join(REPO, "skills", "team-lead", "SKILL.md")), re.MULTILINE).group(1)
+        r"^model:\s*(\S+)", read(os.path.join(TEAM, "skills", "team-lead", "SKILL.md")), re.MULTILINE).group(1)
     args.work = args.work or tempfile.mkdtemp(prefix="ai-team-cases-")
     results = []
     rates: Dict[str, List[bool]] = {}

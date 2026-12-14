@@ -8,8 +8,8 @@ input, through the command that `.claude/settings.json` gives for the hook. The 
 standard output, or says nothing, which lets the call through.
 
 The hook is copied into a temp folder beside a `team.json` made for the tests, so the tests do not depend
-on who is in the team, and a `team.json` that cannot be read can be tried. The paths under `~/.claude` are
-only named, never written: the tests touch nothing there.
+on who is in the team or on what its plugin is called, and a `team.json` that cannot be read can be tried.
+The paths under `~/.claude` are only named, never written: the tests touch nothing there.
 
 Every test runs once in each PowerShell the machine has: the Windows PowerShell 5.1 that comes with
 Windows (`powershell`) and PowerShell 7 (`pwsh`). The tests of the one that is missing are skipped, and
@@ -33,7 +33,8 @@ REPO = os.path.dirname(HERE)
 HOOK = os.path.join(REPO, ".claude", "hooks", "team-scope.ps1")
 SETTINGS = os.path.join(REPO, ".claude", "settings.json")
 PLACE = (".claude", "hooks", "team-scope.ps1")
-TEAM = {"skills": ["first-role", "second-role"], "agents": ["team-agent.md"]}
+PLUGIN = "team-plugin"
+TEAM = {"plugin": PLUGIN, "skills": ["first-role", "second-role"], "agents": ["team-agent.md"]}
 NOT_TEAM = "is not part of the AI team"
 FAILED = "The team-scope hook failed"
 
@@ -170,75 +171,109 @@ class HookCalls:
     def live(self, *parts: str) -> str:
         return os.path.join(self.home, ".claude", *parts)
 
+    def team(self, *parts: str) -> str:
+        """A path in the plugin folder of the repository."""
+        return self.here(PLUGIN, *parts)
+
+    def live_team(self, *parts: str) -> str:
+        """A path in the plugin folder as it is installed, under ~/.claude/skills."""
+        return self.live("skills", PLUGIN, *parts)
+
     # --- the tests ---------------------------------------------------------------------------------
 
-    def test_a_write_outside_skills_and_agents_passes(self):
+    def test_a_write_outside_the_plugins_skills_and_agents_passes(self):
         self.passes("a file in the repository's root, relative", "README.md")
         self.passes("a file in another folder", self.here("tools", "trial.py"))
         self.passes("a folder whose name only starts like skills", self.here("skills-old", "a.md"))
-        self.passes("a folder named skills further down", self.here("docs", "skills", "other", "a.md"))
+        self.passes("a folder named skills in another folder", self.here("docs", "skills", "other", "a.md"))
+        self.passes("a folder named agents in another folder", self.here("docs", "agents", "other.md"))
+        self.passes("a folder named skills further down", self.here("a", "b", "skills", "other", "a.md"))
         self.passes("a file outside the repository", os.path.join(os.path.dirname(self.repo), "elsewhere.md"))
         self.passes("a file elsewhere under ~/.claude", self.live("CLAUDE.md"))
         self.passes("a call without a path", None)
 
+    def test_the_plugins_own_files_pass(self):
+        self.passes("the plugin file", self.team(".claude-plugin", "plugin.json"))
+        self.passes("the plugin's hooks", self.team("hooks", "hooks.json"))
+        self.passes("another file in the plugin folder", self.team("notes.md"))
+        self.passes("the plugin's hooks, installed", self.live_team("hooks", "hooks.json"))
+
     def test_the_teams_own_files_pass(self):
-        self.passes("a file of a team skill", self.here("skills", "first-role", "SKILL.md"))
-        self.passes("a new file deep in a team skill", self.here("skills", "second-role", "scripts", "new.py"))
-        self.passes("a team skill, relative", "skills/first-role/SKILL.md")
-        self.passes("a team agent type", self.here("agents", "team-agent.md"))
-        self.passes("a team agent type, with Write", self.here("agents", "team-agent.md"), tool="Write")
+        self.passes("a file of a team skill", self.team("skills", "first-role", "SKILL.md"))
+        self.passes("a new file deep in a team skill", self.team("skills", "second-role", "scripts", "new.py"))
+        self.passes("a team skill, relative", PLUGIN + "/skills/first-role/SKILL.md")
+        self.passes("a team agent type", self.team("agents", "team-agent.md"))
+        self.passes("a team agent type, with Write", self.team("agents", "team-agent.md"), tool="Write")
 
     def test_what_is_not_in_the_team_is_refused(self):
-        self.refused("another skill", self.here("skills", "other-role", "SKILL.md"))
-        self.refused("another skill, with Write", self.here("skills", "other-role", "SKILL.md"), tool="Write")
-        self.refused("a skill whose name starts like a team skill's", self.here("skills", "first-role-2", "SKILL.md"))
-        self.refused("a file loose in the skills folder", self.here("skills", "notes.md"))
-        self.refused("another agent type", self.here("agents", "other-agent.md"))
-        self.refused("a team agent type's name in a folder below", self.here("agents", "sub", "team-agent.md"))
-        self.refused("a skill's name used as an agent type", self.here("agents", "first-role"))
+        self.refused("another skill", self.team("skills", "other-role", "SKILL.md"))
+        self.refused("another skill, with Write", self.team("skills", "other-role", "SKILL.md"), tool="Write")
+        self.refused("a skill whose name starts like a team skill's", self.team("skills", "first-role-2", "SKILL.md"))
+        self.refused("a file loose in the skills folder", self.team("skills", "notes.md"))
+        self.refused("a file with a team skill's name", self.team("skills", "first-role"))
+        self.refused("another agent type", self.team("agents", "other-agent.md"))
+        self.refused("a team agent type's name in a folder below", self.team("agents", "sub", "team-agent.md"))
+        self.refused("a skill's name used as an agent type", self.team("agents", "first-role"))
 
-    def test_the_refusal_names_the_file_and_the_way_in(self):
-        path = self.here("skills", "other-role", "SKILL.md")
+    def test_the_place_the_team_had_before_it_was_a_plugin_is_refused(self):
+        self.refused("a team skill in the root's skills folder", self.here("skills", "first-role", "SKILL.md"))
+        self.refused("another skill there", self.here("skills", "other-role", "SKILL.md"))
+        self.refused("a team agent type in the root's agents folder", self.here("agents", "team-agent.md"))
+        self.refused("relative", "skills/first-role/SKILL.md")
+
+    def test_the_refusal_names_the_file_the_plugin_and_the_way_in(self):
+        path = self.team("skills", "other-role", "SKILL.md")
         reason = self.refused("another skill", path)
         self.assertIn(path, reason)
+        self.assertIn("'" + PLUGIN + "'", reason)
         self.assertIn("team.json", reason)
         self.assertIn("Adding a role", reason)
 
     def test_a_path_written_another_way_is_still_seen(self):
         forward = self.repo.replace("\\", "/")
-        self.refused("relative to the repository", "skills/other-role/a.md")
-        self.refused("relative, climbing into skills", "../skills/other-role/a.md", cwd=self.here("tools"))
-        self.refused("dots in the middle", self.here("tools", "..", "skills", "other-role", "a.md"))
-        self.refused("leaving a team skill by dots", self.here("skills", "first-role", "..", "other-role", "a.md"))
-        self.refused("forward slashes", forward + "/skills/other-role/a.md")
-        self.refused("forward slashes in the working folder", "skills/other-role/a.md", cwd=forward)
-        self.refused("another letter case", os.path.join(self.repo.upper(), "SKILLS", "OTHER-ROLE", "a.md"))
-        self.refused("no working folder, absolute", self.here("skills", "other-role", "a.md"), cwd=None)
-        self.passes("a team skill reached by dots", self.here("skills", "other-role", "..", "first-role", "a.md"))
+        other = PLUGIN + "/skills/other-role/a.md"
+        self.refused("relative to the repository", other)
+        self.refused("relative, climbing into the plugin", "../" + other, cwd=self.here("tools"))
+        self.refused("dots in the middle", self.here("tools", "..", PLUGIN, "skills", "other-role", "a.md"))
+        self.refused("leaving a team skill by dots", self.team("skills", "first-role", "..", "other-role", "a.md"))
+        self.refused("forward slashes", forward + "/" + other)
+        self.refused("forward slashes in the working folder", other, cwd=forward)
+        self.refused("another letter case", os.path.join(self.repo.upper(), PLUGIN.upper(), "SKILLS", "OTHER-ROLE", "a.md"))
+        self.refused("no working folder, absolute", self.team("skills", "other-role", "a.md"), cwd=None)
+        self.passes("a team skill reached by dots", self.team("skills", "other-role", "..", "first-role", "a.md"))
 
     def test_a_relative_path_without_a_working_folder_counts_from_where_the_hook_runs(self):
         # `ask` starts the hook in the repository, which is where Claude Code starts a project's hooks.
-        self.refused("another skill", "skills/other-role/a.md", cwd=None)
-        self.passes("a team skill", "skills/first-role/a.md", cwd=None)
+        self.refused("another skill", PLUGIN + "/skills/other-role/a.md", cwd=None)
+        self.passes("a team skill", PLUGIN + "/skills/first-role/a.md", cwd=None)
 
-    def test_the_live_folders_follow_the_same_rule(self):
+    def test_the_installed_plugin_follows_the_same_rule(self):
+        self.passes("an installed team skill", self.live_team("skills", "first-role", "SKILL.md"))
+        self.passes("an installed team agent type", self.live_team("agents", "team-agent.md"))
+        self.refused("another skill in the installed plugin", self.live_team("skills", "other-role", "SKILL.md"))
+        self.refused("another agent type in the installed plugin", self.live_team("agents", "other-agent.md"))
+
+    def test_everything_else_in_the_live_folders_is_refused(self):
         self.refused("a live skill that is not the team's", self.live("skills", "synced", "x", "SKILL.md"))
+        self.refused("a file loose in the live skills folder", self.live("skills", "notes.md"))
         self.refused("a live agent type that is not the team's", self.live("agents", "other-agent.md"))
-        self.passes("a live team skill", self.live("skills", "first-role", "SKILL.md"))
-        self.passes("a live team agent type", self.live("agents", "team-agent.md"))
+        # Where the team was before it was a plugin: its names give no right there any more.
+        self.refused("a team skill's name beside the plugin", self.live("skills", "first-role", "SKILL.md"))
+        self.refused("a team agent type's name in the live agents folder", self.live("agents", "team-agent.md"))
+        self.refused("the plugin's name in the live agents folder", self.live("agents", PLUGIN, "agents", "team-agent.md"))
 
     def test_a_notebook_path_counts_like_a_file_path(self):
-        self.refused("a notebook in another skill", self.here("skills", "other-role", "n.ipynb"),
+        self.refused("a notebook in another skill", self.team("skills", "other-role", "n.ipynb"),
                      tool="NotebookEdit", key="notebook_path")
-        self.passes("a notebook in a team skill", self.here("skills", "first-role", "n.ipynb"),
+        self.passes("a notebook in a team skill", self.team("skills", "first-role", "n.ipynb"),
                     tool="NotebookEdit", key="notebook_path")
 
     def test_letters_beyond_ascii_in_a_file_name_do_not_change_the_answer(self):
         # Only the answer is held here, not how the reason spells the name: that depends on the code pages
         # the shell reads standard input and writes its output with.
-        self.refused("in another skill", self.here("skills", "other-role", "héllo-привет.md"))
-        self.passes("in a team skill", self.here("skills", "first-role", "héllo-привет.md"))
-        self.passes("outside skills and agents", self.here("docs", "héllo-привет.md"))
+        self.refused("in another skill", self.team("skills", "other-role", "h\u00e9llo-\u043f\u0440\u0438\u0432\u0435\u0442.md"))
+        self.passes("in a team skill", self.team("skills", "first-role", "h\u00e9llo-\u043f\u0440\u0438\u0432\u0435\u0442.md"))
+        self.passes("outside the plugin", self.here("docs", "h\u00e9llo-\u043f\u0440\u0438\u0432\u0435\u0442.md"))
 
     def test_input_that_is_not_json_is_refused(self):
         decision, reason = self.ask("this is not JSON")
@@ -246,21 +281,25 @@ class HookCalls:
         self.assertIn(FAILED, reason)
 
     def test_a_team_file_that_cannot_be_read_refuses_what_it_would_decide(self):
-        for what, text in (("no team.json", None), ("a team.json that is not JSON", '{"skills": ["first-role"')):
+        broken = (("no team.json", None), ("a team.json that is not JSON", '{"skills": ["first-role"'),
+                  ("a team.json that names no plugin", json.dumps({"skills": TEAM["skills"], "agents": TEAM["agents"]})))
+        for what, text in broken:
             self.set_team(text)
-            for path in (self.here("skills", "first-role", "SKILL.md"), self.here("agents", "team-agent.md"),
-                         self.live("skills", "first-role", "SKILL.md")):
+            for path in (self.team("skills", "first-role", "SKILL.md"), self.team("agents", "team-agent.md"),
+                         self.live_team("skills", "first-role", "SKILL.md"), self.live("agents", "other-agent.md")):
                 with self.subTest(what, path=path):
                     decision, reason = self.call(path)
                     self.assertEqual(decision, "deny", reason)
                     self.assertIn(FAILED, reason)
-            # A write that is not the hook's concern does not wait on the team file.
+            # A write that is not the hook's concern does not wait on the team file, and neither does the
+            # repair of the team file itself.
             self.passes(what + ": a file outside skills and agents", "README.md")
+            self.passes(what + ": team.json", "team.json")
 
     def test_the_team_file_is_read_at_every_call(self):
-        path = self.here("skills", "third-role", "SKILL.md")
+        path = self.team("skills", "third-role", "SKILL.md")
         self.refused("before the skill is in the team", path)
-        self.set_team(json.dumps({"skills": TEAM["skills"] + ["third-role"], "agents": TEAM["agents"]}))
+        self.set_team(json.dumps(dict(TEAM, skills=TEAM["skills"] + ["third-role"])))
         self.passes("once it is", path)
 
 

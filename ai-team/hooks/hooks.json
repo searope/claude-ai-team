@@ -1,0 +1,17 @@
+{
+  "description": "The AI team guard. It decides only for the plugin's three agent types and returns at once for every other call.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"${CLAUDE_PLUGIN_ROOT}/skills/team-lead/scripts/ai_team_guard.py\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
