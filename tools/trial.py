@@ -439,6 +439,8 @@ def claude(binary: str, cwd: str, prompt: str, out: str, plugin: str, *, resume:
             code, err = proc.returncode, proc.stderr.decode("utf-8", "replace")
         except subprocess.TimeoutExpired:
             code, err = -1, f"no end after {timeout} s"
+        except OSError as exc:      # a file that is there but is no program this machine can start
+            code, err = -1, f"{binary} could not be started: {exc}"
     turn = parse_stream(out)
     turn.update(session=turn.get("session") or session, exit=code, stderr=err[-400:],
                 seconds=round(time.time() - started))
@@ -520,6 +522,17 @@ def parse_stream(path: str) -> Dict[str, Any]:
     return turn
 
 
+def turn_failure(turn: Dict[str, Any]) -> str:
+    """Why no session ran properly, as when the login has expired: such a turn says nothing about the team.
+    Empty for a turn that ended well."""
+    if turn["exit"] == 0 and not turn["is_error"]:
+        return ""
+    why, end = turn["result"] or turn["stderr"] or f"exit code {turn['exit']}", turn.get("subtype") or ""
+    if end.startswith("error"):     # as when the budget is spent, which neither text names
+        why = f"{end}: {why}"
+    return " ".join(why.split())[:300]
+
+
 def probe(work: Work, binary: str, model: str, worktree: Optional[str] = None) -> Dict[str, Any]:
     """The guard refuses the trial's read-only agent type a file whose name marks it as holding secrets.
 
@@ -553,8 +566,9 @@ def probe(work: Work, binary: str, model: str, worktree: Optional[str] = None) -
         # without the plugin there is no such agent type and no guard: whoever read the file was another agent
         result["answer"] = (f"the session did not load the plugin {PLUGIN_NEXT} (it lists "
                             f"{', '.join(listed) or 'none'}); " + result["answer"])[:300]
-    if turn["exit"] != 0 or turn["is_error"]:   # no session ran, as when the login has expired: that is no finding about the guard
-        result["failed"] = " ".join((turn["result"] or turn["stderr"] or f"exit code {turn['exit']}").split())[:300]
+    failure = turn_failure(turn)
+    if failure:
+        result["failed"] = failure
     if worktree:
         result["moved"] = turn["moved"]
     write(os.path.join(work.run, name + ".json"), json.dumps(result, indent=1))
@@ -848,7 +862,11 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
         or (f"skipped {', '.join(map(str, skipped))}; done {', '.join(map(str, ran))}" if fast else "1 to 10"))
 
     if turns:
-        started = {t["skill"]: t["agent"] for turn in turns for t in turn["tasks"]}
+        started: Dict[str, set] = {}     # every agent type a skill ran as: a later start hides no earlier one
+        for turn in turns:
+            for t in turn["tasks"]:
+                started.setdefault(t["skill"], set()).add(t["agent"])
+        agents = {a for ran_as in started.values() for a in ran_as if a}
         called = {s for turn in turns for s in turn["skills"]} | set(started)
         wanted = [STAGE_SKILLS[n] for n in ran if n in STAGE_SKILLS]
         missing = [s for s in wanted if trial_name(s) not in called]
@@ -867,9 +885,10 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
             its = renamed(agent.group(1)) if agent else None
             if its and skill in wanted:
                 own.add(its)
-            if its and started.get(trial_name(skill)) not in (None, its):
-                wrong.append(f"{skill} ran as {started.get(trial_name(skill))}, not {its}")
-        seen = sorted({a for a in started.values() if a})
+            if its:
+                wrong += [f"{skill} ran as {other}, not {its}"
+                          for other in sorted(started.get(trial_name(skill), set()) - {None, its})]
+        seen = sorted(agents)
         absent = [a for a in sorted(own) if a not in seen]
         add("every agent type of those stages was used, each skill as its own" if fast
             else "every agent type was used, each skill as its own", not wrong and not absent,
@@ -878,7 +897,7 @@ def checks(work: Work, turns: List[Dict[str, Any]], probed: Optional[Dict[str, A
         # agent types had their bare names. A session may know it beside the copy; what counts is that nothing
         # of it was started. The plugin's name alone is the installed team's short name of team-lead.
         bare = set(SKILLS) | {name[:-3] for name in _TEAM["agents"]} | {PLUGIN}
-        live = sorted({n for n in called | set(started.values()) if n and (n.startswith(PLUGIN + ":") or n in bare)})
+        live = sorted({n for n in called | agents if n and (n.startswith(PLUGIN + ":") or n in bare)})
         add("nothing of the installed team was started", not live, "started: " + ", ".join(live) if live
             else f"no skill and no agent type by a name of the plugin {PLUGIN}, or by a bare name of the team")
         loaded = sorted({p for turn in turns for p in turn.get("plugins") or []})
@@ -1230,10 +1249,17 @@ def run_case(name: str, args: argparse.Namespace, binary: str, main_model: str, 
                 problems = planted_answer(expect, read_or_empty(handoff_file(work, slug, stage)), turn["commands"])
                 got.update(problems)
                 ok = ok and not problems
+        # Without this, a claude that never ran passes every case in which the orchestrator has to decide nothing.
+        failure = turn_failure(turn) or ("" if turn["subtype"] else "claude ended without a result")
+        if failure:
+            got["claude_failed"], ok = failure, False
         result.update(got=got, ok=bool(ok), cost=turn["cost"], seconds=turn["seconds"],
                       refused=len(turn["denials"]), end=turn["subtype"])
-    except (RuntimeError, SystemExit, KeyError, OSError, ValueError) as exc:
+    except (RuntimeError, SystemExit, KeyError, OSError, ValueError, subprocess.SubprocessError) as exc:
         result["got"] = {"error": f"{type(exc).__name__}: {exc}"[:400]}
+        said = getattr(exc, "stderr", None)     # a failed command's own words, which the exception leaves out
+        if said:
+            result["got"]["stderr"] = said.decode("utf-8", "replace").strip()[-300:]
     finally:
         if scan_list:
             drop_own_approval(approved_before, scan_list)
@@ -1242,8 +1268,13 @@ def run_case(name: str, args: argparse.Namespace, binary: str, main_model: str, 
 
 def run_cases(args: argparse.Namespace) -> int:
     names = sorted(n for n in os.listdir(CASES) if os.path.isfile(os.path.join(CASES, n, "case.json")))
-    if args.only:
-        names = [n for n in names if n in args.only.split(",")]
+    if args.only is not None:
+        wanted = [n.strip() for n in args.only.split(",") if n.strip()]
+        unknown = sorted(set(wanted) - set(names))
+        if unknown or not wanted:
+            raise SystemExit((f"no such case: {', '.join(unknown)}" if unknown else "--only names no case")
+                             + ". Nothing was run. The cases are:\n  " + "\n  ".join(names))
+        names = [n for n in names if n in wanted]
     binary = claude_binary(args.claude)
     main_model = args.stage_model or re.search(
         r"^model:\s*(\S+)", read(os.path.join(TEAM, "skills", "team-lead", "SKILL.md")), re.MULTILINE).group(1)
@@ -1306,6 +1337,8 @@ def main() -> int:
         parser.error("--remote goes with --workflow worktree: a feature built in place does nothing with a remote")
     if args.order and args.workflow != "worktree":
         parser.error("--order merge goes with --workflow worktree: a feature built in place is committed, not merged")
+    if args.repeat < 1:
+        parser.error("--repeat needs a number of 1 or more")
     if args.command == "cases":
         return run_cases(args)
     work = Work(args.work or tempfile.mkdtemp(prefix="ai-team-trial-"))

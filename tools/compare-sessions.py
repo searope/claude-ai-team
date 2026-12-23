@@ -1,7 +1,8 @@
 """Compare two Claude Code sessions that built the same feature: one with the AI team, one without.
 
-It reads only: the session logs under ~/.claude/projects, and (for `blind`) the git history of the
-project. It prints numbers, stage names and file names, never prompt or answer text.
+It reads only: the session logs under ~/.claude/projects, or where CLAUDE_CONFIG_DIR points, and (for
+`blind`) the git history of the project. It prints numbers, stage names and file names, never prompt or
+answer text.
 
   python tools/compare-sessions.py measure A B [--rate 3.0]
   python tools/compare-sessions.py blind --repo D:/Projects/market-review --base <commit> A_BRANCH B_BRANCH --out <dir>
@@ -34,9 +35,10 @@ import re
 import subprocess
 import sys
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 
-PROJECTS = os.path.join(os.path.expanduser('~'), '.claude', 'projects')
+PROJECTS = os.path.join(os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(os.path.expanduser('~'), '.claude'),
+                        'projects')
 SHELLS = {'Bash', 'PowerShell'}
 
 
@@ -59,6 +61,14 @@ def resolve(spec):
 def ts(record):
     t = record.get('timestamp')
     return datetime.fromisoformat(t.replace('Z', '+00:00')) if t else None
+
+
+def cut(text):
+    """The time an `--until` option gives. One without a zone is UTC, like the times in the logs."""
+    if not text:
+        return None
+    t = datetime.fromisoformat(text.replace('Z', '+00:00'))
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
 def records(path):
@@ -282,8 +292,8 @@ def blind(repo, base, a, b, out, issue, answers=None):
     random.shuffle(pair)
     for letter, (name, branch) in zip('XY', pair):
         diff = subprocess.run(['git', '-C', repo, 'diff', f'{base}...{branch}'],
-                              capture_output=True, text=True, encoding='utf-8', check=True).stdout
-        with open(os.path.join(out, f'{letter}.diff'), 'w', encoding='utf-8') as f:
+                              capture_output=True, check=True).stdout  # bytes, which keep the lines' own endings
+        with open(os.path.join(out, f'{letter}.diff'), 'wb') as f:
             f.write(diff)
         files = subprocess.run(['git', '-C', repo, 'diff', '--stat', f'{base}...{branch}'],
                                capture_output=True, text=True, encoding='utf-8', check=True).stdout
@@ -322,7 +332,6 @@ def main():
     bl.add_argument('--answers', help="a file with the owner's answers, given to both sides")
     args = ap.parse_args()
     if args.cmd == 'measure':
-        cut = lambda v: datetime.fromisoformat(v.replace('Z', '+00:00')) if v else None
         measure(args.a, args.b, args.rate, cut(args.until_a), cut(args.until_b))
     else:
         blind(args.repo, args.base, args.a_branch, args.b_branch, args.out, args.issue, args.answers)

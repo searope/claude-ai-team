@@ -22,8 +22,10 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import trial  # noqa: E402
 
@@ -268,6 +270,13 @@ def hook_says(work: trial.Work, agent_type, path: str) -> str:
 
 def failing(work: trial.Work, turns: list, lane: str, workflow: str) -> list:
     return sorted(r["check"] for r in trial.checks(work, turns, None, lane, workflow) if r["must"] and not r["ok"])
+
+
+def no_program() -> str:
+    """A file that is there and that no machine can start, for a claude that must not run."""
+    path = os.path.join(_state["dir"].name, "no-program.exe")
+    trial.write(path, "this is a text\n")
+    return path
 
 
 def wait_for(path: str, seconds: float = 30.0) -> bool:
@@ -576,6 +585,38 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual((got["refused"], got["moved"]), (True, True))
         self.assertFalse(os.path.exists(os.path.join(work.project, tree, ".ai-team", ".env.probe")))
 
+    def test_a_claude_that_cannot_be_started_is_a_failed_turn(self):
+        work = new_work("no-program")
+        os.makedirs(work.run)
+        turn = trial.claude(no_program(), REPO, "a prompt", os.path.join(work.run, "turn.jsonl"), work.plugin)
+        self.assertEqual((turn["exit"], turn["result"], turn["subtype"]), (-1, "", None))
+        self.assertIn("no-program.exe could not be started", turn["stderr"])
+
+    def cases(self, *args):
+        """`cases` as a command. Should it get as far as a model run, there is no claude it could start."""
+        folder = os.path.join(_state["dir"].name, "cases-refused")
+        done = subprocess.run([sys.executable, os.path.join(HERE, "trial.py"), "cases", "--work", folder,
+                               "--claude", no_program(), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertFalse(os.path.exists(folder), "a case was built")
+        return done.returncode, done.stdout.decode("utf-8", "replace")
+
+    def test_a_case_that_does_not_exist_stops_cases_before_anything_runs(self):
+        real = all_cases()[0]
+        for only, unknown in (("no-such-case", "no-such-case"), (real + ", no-such-case", "no-such-case")):
+            code, said = self.cases("--only", only)
+            self.assertEqual(code, 1, said)
+            self.assertIn(f"no such case: {unknown}. Nothing was run.", said)
+            self.assertIn("\n  " + real, said.replace("\r", ""))       # the names there are
+        for only in ("", " , "):
+            code, said = self.cases("--only", only)
+            self.assertEqual(code, 1, said)
+            self.assertIn("--only names no case", said)
+
+    def test_cases_run_at_least_once(self):
+        code, said = self.cases("--only", all_cases()[0], "--repeat", "0")
+        self.assertEqual(code, 2, said)
+        self.assertIn("--repeat needs a number of 1 or more", said)
+
 
 # --- a feature on the fast path, in place ----------------------------------------------------------
 
@@ -614,6 +655,14 @@ class FastPathInPlaceTests(unittest.TestCase):
             detail = [r["detail"] for r in trial.checks(self.work, turns, None, "fast", "in-place")
                       if r["check"] == OWN_AGENT][0]
             self.assertEqual(detail, f"software-engineer ran as {other}, not ai-team-next:ai-team-builder")
+
+    def test_a_later_start_as_the_right_agent_type_hides_no_wrong_one(self):
+        for other, fails in (("general-purpose", [OWN_AGENT]),
+                             ("ai-team:ai-team-builder", sorted([OWN_AGENT, NOT_THE_INSTALLED]))):
+            turns = turns_of(RAN) + turns_of(RAN)
+            turns[0]["tasks"][0]["agent"] = other
+            self.assertEqual(self.failing(turns), fails, other)
+            self.assertEqual(self.failing(turns[::-1]), fails, other)
 
     def test_an_agent_type_that_no_stage_ran_as_fails_it(self):
         turns = turns_of(RAN)
@@ -1199,6 +1248,61 @@ class CaseFileTests(unittest.TestCase):
                 self.assertLessEqual(set(data.get("project_lanes", ())), lanes)
                 for overlay in list(data.get("overlays", ())) + list(data.get("base", ())):
                     self.assertTrue(os.path.isdir(os.path.join(trial.CASES, overlay)), overlay)
+
+
+class RunCaseTests(unittest.TestCase):
+    """`run_case` and `run_cases` with `trial.claude` replaced, so no claude starts."""
+
+    DECIDES_NOTHING = [name for name in all_cases() if case(name).get("kind") == "team-lead"]
+    GOOD = {"skills": [], "tasks": [], "denials": [], "commands": [], "returned": "", "result": "I asked the owner.",
+            "stderr": "", "exit": 0, "is_error": False, "subtype": "success", "cost": 0.0, "seconds": 0}
+    FAILED = dict(GOOD, result="", stderr="Invalid API key", exit=1, is_error=None, subtype=None)
+
+    def args(self, name, **given):
+        return argparse.Namespace(**dict(dict(work=os.path.join(_state["dir"].name, name), stage_model=None,
+                                              probe_model="sonnet", case_budget=1.0, turn_timeout=60, repeat=1,
+                                              only=None, claude=no_program()), **given))
+
+    def run_with(self, folder, name, turn):
+        with mock.patch.object(trial, "claude", lambda *args, **given: dict(turn)):
+            return trial.run_case(name, self.args(folder), "claude", "sonnet")
+
+    def test_a_claude_that_did_not_run_passes_no_case(self):
+        self.assertEqual(len(self.DECIDES_NOTHING), 4)
+        for name in self.DECIDES_NOTHING:
+            with self.subTest(case=name):
+                result = self.run_with("claude-failed", name, self.FAILED)
+                self.assertEqual((result["ok"], result["got"].get("claude_failed")), (False, "Invalid API key"))
+
+    def test_an_orchestrator_that_decides_nothing_passes(self):
+        for name in self.DECIDES_NOTHING:
+            with self.subTest(case=name):
+                result = self.run_with("claude-ran", name, self.GOOD)
+                self.assertEqual((result["ok"], "claude_failed" in result["got"]), (True, False), result["got"])
+
+    def test_a_turn_without_a_result_or_with_an_error_passes_no_case(self):
+        name, asks = "team-lead-asks-for-the-word-trivial", dict(self.GOOD, result="Is this change trivial?")
+        result = self.run_with("asks", name, asks)
+        self.assertTrue(result["ok"], result["got"])
+        result = self.run_with("no-result", name, dict(asks, subtype=None, is_error=None))
+        self.assertEqual((result["ok"], result["got"].get("claude_failed")), (False, "claude ended without a result"))
+        result = self.run_with("an-error", name, dict(asks, is_error=True))
+        self.assertEqual((result["ok"], result["got"].get("claude_failed")), (False, "Is this change trivial?"))
+        spent = dict(asks, result="", exit=1, is_error=True, subtype="error_max_budget_usd")
+        result = self.run_with("budget-spent", name, spent)
+        self.assertEqual((result["ok"], result["got"].get("claude_failed")),
+                         (False, "error_max_budget_usd: exit code 1"))
+
+    def test_a_failed_command_costs_its_own_case_only(self):
+        names = self.DECIDES_NOTHING[:2]
+        refused = subprocess.CalledProcessError(1, ["git", "commit"], stderr=b"the hook refused it\n")
+        with mock.patch.object(trial, "build", side_effect=refused):
+            args = self.args("git-fails", only=",".join(names))
+            self.assertEqual(trial.run_cases(args), 1)
+        results = trial.load_json(os.path.join(args.work, "cases.json"))
+        self.assertEqual([(r["case"], r["ok"], r["got"]["stderr"]) for r in results],
+                         [(name, False, "the hook refused it") for name in names])
+        self.assertIn("CalledProcessError", results[0]["got"]["error"])
 
 
 # --- what the runner reads from a turn -----------------------------------------------------------

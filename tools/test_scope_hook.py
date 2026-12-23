@@ -110,8 +110,8 @@ class HookCalls:
             pass
 
     @classmethod
-    def set_team(cls, text):
-        path = os.path.join(cls.repo, "team.json")
+    def set_team(cls, text, *below):
+        path = os.path.join(cls.repo, *below, "team.json")
         if text is None:
             if os.path.exists(path):
                 os.remove(path)
@@ -124,12 +124,14 @@ class HookCalls:
 
     # --- one call of a file tool ------------------------------------------------------------------
 
-    def ask(self, data: str) -> tuple[str, str]:
-        """Hands the hook `data` on standard input. Gives its decision and its reason."""
-        env = dict(os.environ, CLAUDE_PROJECT_DIR=self.repo)
+    def ask(self, data: str, repo: str = "") -> tuple[str, str]:
+        """Hands the hook `data` on standard input. Gives its decision and its reason. `repo` is another copy
+        of the repository, whose hook then answers."""
+        repo = repo or self.repo
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=repo)
         proc = subprocess.run([self.exe, "-NoProfile", "-NonInteractive", "-Command", self.command],
                               input=data.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              cwd=self.repo, env=env, timeout=120)
+                              cwd=repo, env=env, timeout=120)
         out = proc.stdout.decode("utf-8", "replace").strip()
         if proc.returncode != 0:
             return "crashed", proc.stderr.decode("utf-8", "replace")[:600] or out[:600]
@@ -143,14 +145,14 @@ class HookCalls:
         except (ValueError, KeyError, TypeError):
             return "garbled", out[:600]
 
-    def call(self, path, cwd="", tool="Edit", key="file_path") -> tuple[str, str]:
+    def call(self, path, cwd="", tool="Edit", key="file_path", repo="") -> tuple[str, str]:
         """A tool's call for `path`. `cwd` "" is the repository, and None leaves the working folder out."""
         payload = {"session_id": "a-test", "hook_event_name": "PreToolUse", "tool_name": tool,
                    "tool_input": {key: path} if path is not None else {}}
         if cwd is not None:
-            payload["cwd"] = cwd or self.repo
+            payload["cwd"] = cwd or repo or self.repo
         # As Claude Code writes it: letters beyond ASCII stand as themselves, not as \u escapes.
-        return self.ask(json.dumps(payload, ensure_ascii=False))
+        return self.ask(json.dumps(payload, ensure_ascii=False), repo)
 
     def passes(self, what: str, *args, **kwargs) -> None:
         with self.subTest(what):
@@ -274,6 +276,46 @@ class HookCalls:
         self.refused("in another skill", self.team("skills", "other-role", "h\u00e9llo-\u043f\u0440\u0438\u0432\u0435\u0442.md"))
         self.passes("in a team skill", self.team("skills", "first-role", "h\u00e9llo-\u043f\u0440\u0438\u0432\u0435\u0442.md"))
         self.passes("outside the plugin", self.here("docs", "h\u00e9llo-\u043f\u0440\u0438\u0432\u0435\u0442.md"))
+
+    def test_a_refusal_is_readable_whatever_letters_the_path_holds(self):
+        # The console's code page has none of these: it would write the quotes as a plain quote, the sign as a
+        # line break, and either breaks the JSON of the answer.
+        for name in ("\u201cnew\u201d", "new\uff02", "new\u266a", "h\u00e9llo", "\U0001f600"):
+            decision, reason = self.call(self.team("skills", name, "SKILL.md"))
+            self.assertEqual(decision, "deny", ascii(name) + ": " + reason)
+            self.assertIn(name, reason)
+
+    def test_the_folder_of_the_repository_may_have_any_name(self):
+        # Letters beyond ASCII: the console's code page would garble the path. Square brackets: a pattern to
+        # PowerShell, unless it is told that a path is meant.
+        for name in ("Zo\u00eb", "\u043f\u0440\u0438\u0432\u0435\u0442", "a [1] b"):
+            repo = os.path.join(os.path.dirname(self.repo), name, "repo")
+            shutil.copytree(self.repo, repo)
+            other, own = ("skills", "other-role", "SKILL.md"), ("skills", "first-role", "SKILL.md")
+            self.refused(ascii(name) + ": another skill", os.path.join(repo, PLUGIN, *other), repo=repo)
+            self.refused(ascii(name) + ": another skill, relative", "/".join((PLUGIN,) + other), repo=repo)
+            self.passes(ascii(name) + ": a team skill", os.path.join(repo, PLUGIN, *own), repo=repo)
+            self.passes(ascii(name) + ": a team skill, relative", "/".join((PLUGIN,) + own), repo=repo)
+            self.passes(ascii(name) + ": a file outside skills and agents", "README.md", repo=repo)
+
+    def test_a_worktree_of_the_repository_follows_the_same_rule(self):
+        # A session that moved into a worktree still runs the hook of the main checkout.
+        below = (".claude", "worktrees", "w1")
+        tree, third = self.here(*below), ("skills", "third-role", "SKILL.md")
+        os.makedirs(tree)
+        self.set_team(json.dumps(dict(TEAM, skills=TEAM["skills"] + ["third-role"])), *below)
+        self.refused("another skill", os.path.join(tree, PLUGIN, "skills", "other-role", "SKILL.md"))
+        self.refused("another skill, relative", PLUGIN + "/skills/other-role/SKILL.md", cwd=tree)
+        self.refused("a skills folder in the worktree's root", os.path.join(tree, "skills", "first-role", "SKILL.md"))
+        self.passes("a team skill", os.path.join(tree, PLUGIN, "skills", "first-role", "SKILL.md"))
+        self.passes("a file outside skills and agents", os.path.join(tree, "README.md"))
+        self.passes("a role that only this branch's team.json names", os.path.join(tree, PLUGIN, *third))
+        self.refused("the same role in the main checkout", self.team(*third))
+        self.passes("a file beside the worktrees", self.here(".claude", "worktrees", "notes.md"))
+        self.set_team(None, *below)
+        decision, reason = self.call(os.path.join(tree, PLUGIN, "skills", "first-role", "SKILL.md"))
+        self.assertEqual(decision, "deny", reason)
+        self.assertIn(FAILED, reason)
 
     def test_input_that_is_not_json_is_refused(self):
         decision, reason = self.ask("this is not JSON")
