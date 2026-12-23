@@ -28,12 +28,17 @@ permissions:
 jobs:
   tests:
     name: on Python ${{ matrix.python }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.9", "3.x"]
+        include:
+          # The newest Ubuntu that GitHub has a Python 3.9 for.
+          - python: "3.9"
+            os: ubuntu-24.04
+          - python: "3.x"
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
