@@ -86,8 +86,8 @@ drop that stash and run `ai_team purge <slug> --confirm`.
    stores the work and returns the working tree to the last commit. The files
    under `.ai-team/` are ignored by git and stay where they are.
 2. Run `ai_team set <slug> --gate-status REJECTED --design-gate-pending
-   --shelved-stash "ai-team/<feature-slug>" --history "Shelved at <stage>:
-   <reason>"`.
+   --shelved-stash 'ai-team/<feature-slug>' --history 'Shelved at <stage>:
+   <reason>'`.
 3. Tell the user the work is kept in that stash, and that `git stash drop` or
    `git stash clear` would destroy it.
 

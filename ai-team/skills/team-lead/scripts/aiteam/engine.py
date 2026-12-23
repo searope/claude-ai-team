@@ -32,6 +32,12 @@ STAGE_SAYS = {
 }
 
 
+NO_REPORT = "Run again: no usable report came back from the last run."
+RESUMED = "The feature was shelved and is resumed: take up the work where it stands in the folder."
+STILL_HOLDS = " Its direction still holds: "
+CONFLICT = "Resolve the merge conflict with "
+
+
 class PipelineError(Exception):
     """A request the pipeline refuses; the message says why."""
 
@@ -90,12 +96,16 @@ class Ctx:
             files = [p for p, _ in artifacts.blast_radius(self.text("ADR"), which)]
         out = []
         for f in files:
-            if guard.forbidden_path(f):
-                continue  # .git/, .claude/, the pipeline's state, absolute or .. paths: never writable
-            area = self.project.area_of(f, self.slug)
-            if (which == "Source" and area in ("Source", None)) or (which == "Infra" and area == "Infra"):
+            if self.may_list(which, f):
                 out.append(f)
         return out
+
+    def may_list(self, which: str, path: str) -> bool:
+        """Does a path on the ADR's list for Source or Infra let the build change it?"""
+        if guard.forbidden_path(path):
+            return False  # .git/, .claude/, the pipeline's state, absolute or .. paths: never writable
+        area = self.project.area_of(path, self.slug)
+        return area in ("Source", None) if which == "Source" else area == "Infra"
 
 
 # --- small helpers -------------------------------------------------------------------------------
@@ -281,6 +291,7 @@ def _complete_stages(ctx: Ctx) -> bool:
                     changed = True
         if ok:
             rec.update(status="DONE", done_seq=ledger.next_seq(led), done_round=led["round"])
+            rec["dispatches"][-1].pop("direction", None)  # taken up: a later run gets a direction of its own
             ledger.history(led, f"{st.label}: {h.status} (round {led['round']})")
             changed = True
     return changed
@@ -308,6 +319,31 @@ def _scans_text(scans: Dict[str, Any]) -> str:
     return " and ".join(parts)
 
 
+def _names_path(ctx: Ctx, which: str, word: str) -> bool:
+    """Is a word without backticks surely a path that the ADR's list would let the build change?
+
+    `and/or`, `N/A` or `Node.js` is none. A doubtful one is let go: another run of Architecture costs money.
+    """
+    if not ctx.may_list(which, word):
+        return False
+    path = ctx.abs(word.rstrip("/"))
+    if "/" not in word:
+        # no folder: `- tests: none` is about them. Nor `- Version: ...` for the file VERSION, as on Windows
+        return os.path.isfile(path) and word in os.listdir(ctx.root)
+    known = ctx.project.area_of(word, ctx.slug) == which or os.path.isdir(ctx.abs(word.split("/")[0]))
+    return os.path.exists(path) or known and bool(re.search(r"\w\.[A-Za-z]", word))
+
+
+def _folder_key(path: str) -> str:
+    return projmod.norm_key(path).rstrip("/") + "/"
+
+
+def _is_wide(root: str, path: str) -> bool:
+    """Is it a folder or a pattern, and not one file? The guard takes every entry of a list for one file."""
+    return (path.endswith("/") or bool(re.search(r"[*?]|\{[^{}]*,", path))
+            or os.path.isdir(os.path.join(root, *path.split("/"))))
+
+
 def _adr_lists_problem(ctx: Ctx) -> Optional[str]:
     adr = ctx.text("ADR")
     checks_needed = ["Source"] + (["Infra"] if artifacts.infra_impact(adr) else [])
@@ -317,10 +353,32 @@ def _adr_lists_problem(ctx: Ctx) -> Optional[str]:
             return f"its `Allowed Blast Radius ({which})` heading or bold label is missing"
         if not read["entries"] and not read["none"]:
             return f"its `Allowed Blast Radius ({which})` list names no file as a path in backticks"
-        bad = [path for path, _ in read["entries"] if guard.forbidden_path(path)]
+        listed = {_folder_key(path) for path, _ in read["entries"]}
+
+        def covers_listed(path: str) -> bool:
+            """Is it a folder that only stands over files of the list?"""
+            key = _folder_key(path)
+            return any(other != key and other.startswith(key) for other in listed)
+
+        bare = [item for word, item in read["bare"] if _names_path(ctx, which, word)
+                and _folder_key(word) not in listed and not covers_listed(word)]
+        if bare:
+            return (f"its `Allowed Blast Radius ({which})` list names a path without backticks, so no stage may "
+                    f"change it: " + "; ".join(f"'{item}'" for item in bare)
+                    + ". Start an item with the path in backticks for each file that may change there, or take "
+                      "the item out if nothing does")
+        to_change = [path for path, note in read["entries"] if not artifacts.LEFT_ALONE.search(note)]
+        bad = [path for path in to_change if guard.forbidden_path(path)]
         if bad:
             return (f"its `Allowed Blast Radius ({which})` names {', '.join(bad)}: no stage may write under "
                     f".git/, .claude/ or the pipeline's state, nor outside the project")
+        # a folder of another area, such as `tests/`, is no more on this list than its files are
+        wide = [path for path in to_change if _is_wide(ctx.root, path) and not covers_listed(path)
+                and ctx.may_list(which, path.rstrip("/") + "/file")]
+        if wide:
+            return (f"its `Allowed Blast Radius ({which})` names {', '.join(wide)}: a folder or a pattern lets no "
+                    f"stage change the files in it. Give each file that may change there an item of its own, or take "
+                    f"the item out if nothing does")
     return None
 
 
@@ -481,7 +539,10 @@ def _design_summary(ctx: Ctx) -> Dict[str, Any]:
             arts.append({"name": name, "path": ctx.rel(name), "revision": artifacts.revision(ctx.text(name))})
     handoffs = [model.handoff_path(ctx.slug, st.number) for st in model.STAGES
                 if st.design and _rec(ctx, st.number)["status"] != "SKIPPED" and ctx.handoff(st.number).exists]
-    return {"artifacts": arts, "design_handoffs": handoffs}
+    # What the guard will let the build stages change: the user sees here what the ADR's lists failed to name.
+    may_change = {which: [f for f in ctx.radius_files(which) if not _is_wide(ctx.root, f)]
+                  for which in ("Source", "Infra") if _rec(ctx, model.AREA_OWNER[which])["status"] != "SKIPPED"}
+    return {"artifacts": arts, "design_handoffs": handoffs, "may_change": may_change}
 
 
 def _design_fps(ctx: Ctx) -> Dict[str, Optional[str]]:
@@ -497,7 +558,10 @@ def _design_fps(ctx: Ctx) -> Dict[str, Optional[str]]:
 
 
 def _options(kind: str, aw: Dict[str, Any], slug: str) -> List[Dict[str, str]]:
-    """The ways on, each with the full command to run; <area> and <...> are filled in from the answer."""
+    """The ways on, each with the full command to run; <area> and <...> are filled in from the answer.
+
+    Words stand in single quotes: in double quotes a shell runs or replaces parts of them, such as `x` or $5.
+    """
     def opt(label: str, leads_to: str, args: str) -> Dict[str, str]:
         return {"label": label, "leads_to": leads_to, "run": f"ai_team {args.format(slug=slug)}"}
 
@@ -509,7 +573,7 @@ def _options(kind: str, aw: Dict[str, Any], slug: str) -> List[Dict[str, str]]:
                else "The next stage starts; the design gate still follows.")
         return [opt(f"Approve the {what}", nxt, "decide {slug} approve --dispatch"),
                 opt("Request changes", "The stage that writes that area runs again, and this gate opens again.",
-                    'decide {slug} change --area <area> --text "<the user\'s words>" --dispatch'),
+                    "decide {slug} change --area '<area>' --text '<their words>' --dispatch"),
                 stop]
     if kind == "scans_approval":
         return [opt("Run these scans", "They run before every review in projects with this exact list; "
@@ -518,7 +582,7 @@ def _options(kind: str, aw: Dict[str, Any], slug: str) -> List[Dict[str, str]]:
     if kind == "scans_not_passed":
         return [opt("Have it fixed", "The stage that writes that area runs again with your words; then the "
                     "scans and the review run again.",
-                    'decide {slug} change --area <area> --text "<what should change>" --dispatch'),
+                    "decide {slug} change --area '<area>' --text '<what should change>' --dispatch"),
                 opt("I fixed it: scan again", "For a missing tool or a scan command that you put right "
                     "yourself: the scans and the review run again.", "decide {slug} continue --dispatch"),
                 opt("Let the PASS stand", "The feature goes on with those scans as they are, and the ledger "
@@ -528,10 +592,10 @@ def _options(kind: str, aw: Dict[str, Any], slug: str) -> List[Dict[str, str]]:
         if aw.get("status") == "DEFECTS":
             return [opt("Accept it", "The feature runs on as it is.", "decide {slug} accept --dispatch"),
                     opt("Have it changed", "The stage that writes that area runs again with your words.",
-                        'decide {slug} change --area <area> --text "<what should change>" --dispatch'),
+                        "decide {slug} change --area '<area>' --text '<what should change>' --dispatch"),
                     stop]
         return [opt("Answer and go on", "The blocked stage runs again with your answer.",
-                    'decide {slug} continue --text "<the answer>" --dispatch'), stop]
+                    "decide {slug} continue --text '<the answer>' --dispatch"), stop]
     if kind == "cap":
         return [opt("Allow more rounds", "The counter goes back to 0 and the route is applied.",
                     "decide {slug} continue --dispatch"), stop]
@@ -551,7 +615,7 @@ def _options(kind: str, aw: Dict[str, Any], slug: str) -> List[Dict[str, str]]:
         return [opt("All the stages", "The feature moves to the full lane: spec, ADR and the design gate.",
                     "fast-path {slug} to-full --dispatch"),
                 opt("Stay on the fast path", "The blocked stage runs again with your answer.",
-                    'fast-path {slug} stay --direction "<the answer>" --dispatch'),
+                    "fast-path {slug} stay --direction '<the answer>' --dispatch"),
                 stop]
     if kind == "review_drift":
         return [opt("Review it again", "Security runs again on the current change record.",
@@ -674,6 +738,21 @@ def _merge_ready(ctx: Ctx) -> bool:
     return True
 
 
+def _ask_unowned(ctx: Ctx) -> None:
+    """Conflicts in files no running stage writes are the user's; a new design can skip an owner mid-merge."""
+    led = ctx.led
+    files = (led.get("merge") or {}).get("files", [])
+    for item in files:
+        if item.get("owner") and _rec(ctx, item["owner"])["status"] == "SKIPPED":
+            item["owner"] = None
+    unowned = [i["path"] for i in files if not i.get("owner") and not i.get("resolved")]
+    if unowned:
+        led["awaiting"] = {"kind": "conflict_unowned", "files": unowned,
+                           "summary": "conflicting files that no running stage writes (no area, or the area of "
+                                      "a skipped stage) are the user's to resolve"}
+        ledger.history(led, "BLOCKED: conflicts in files no running stage writes: " + ", ".join(unowned))
+
+
 def _direction(ctx: Ctx, number: int) -> str:
     led = ctx.led
     explicit = led["directions"].get(str(number))
@@ -683,7 +762,8 @@ def _direction(ctx: Ctx, number: int) -> str:
         rerun = led["rerun"].get(str(number))
         if rerun:
             return rerun
-        return "Run again: no usable report came back from the last run."
+        kept = _rec(ctx, number)["dispatches"][-1].get("direction")
+        return NO_REPORT + STILL_HOLDS + kept if kept else NO_REPORT
     return led.get("request_short") or led.get("request") or ""
 
 
@@ -704,8 +784,9 @@ def _last_run(ctx: Ctx, number: int) -> str:
         return "only a handoff older than its dispatch"
     if st.design and not _design_artifact_exists(ctx, number):
         return f"a {h.status} handoff, but not its artifact"
-    if st.number == model.AREA_OWNER["ADR"] and not led.get("fast_path") and _adr_lists_problem(ctx):
-        return "a DONE handoff, but an ADR whose Allowed Blast Radius lists could not be read"
+    problem = _adr_lists_problem(ctx) if st.number == model.AREA_OWNER["ADR"] and not led.get("fast_path") else None
+    if problem:
+        return f"a DONE handoff, but an ADR that is not complete: {problem}"
     return f"a handoff with status {h.status}"
 
 
@@ -775,6 +856,8 @@ def evaluate(ctx: Ctx) -> Dict[str, Any]:
         led["gate_status"] = "READY_FOR_MERGE"
         return {"type": "ready", "say": "The feature is READY_FOR_MERGE.",
                 "workflow": led["workflow"], "delivered_commit": led.get("delivered_commit")}
+    if not led.get("awaiting"):
+        _ask_unowned(ctx)
     if led.get("awaiting"):
         return _ask(ctx, led["awaiting"])
     if _merge_ready(ctx):
@@ -796,11 +879,6 @@ def evaluate(ctx: Ctx) -> Dict[str, Any]:
         led["gate_status"] = "IN_PROGRESS"
         return {"type": "deliver", "workflow": led["workflow"],
                 "say": "Every stage is done: carry out Deliver of the feature's git workflow."}
-    if led.get("merge"):
-        owners = sorted({f["owner"] for f in led["merge"]["files"] if f.get("owner")})
-        pending = [o for o in owners if _rec(ctx, o)["status"] == "PENDING"]
-        if pending:
-            cur = pending[0]
     return _dispatch_action(ctx, cur)
 
 
@@ -878,17 +956,17 @@ def change_fingerprint(ctx: Ctx) -> Dict[str, Optional[str]]:
     if not start:
         raise PipelineError("the ledger has no Start Point")
     paths = set(gitio.diff_names(ctx.root, start)) | set(gitio.untracked(ctx.root))
-    out: Dict[str, Optional[str]] = {}
-    for rel in sorted(paths):
-        full = ctx.abs(rel)
-        try:
-            with open(full, "rb") as fh:
-                out[rel] = hashlib.sha256(fh.read()).hexdigest()
-        except FileNotFoundError:
-            out[rel] = None
-        except OSError:
-            out[rel] = "<unreadable>"
-    return out
+    return {rel: _content_hash(ctx, rel) for rel in sorted(paths)}
+
+
+def _content_hash(ctx: Ctx, rel: str) -> Optional[str]:
+    try:
+        with open(ctx.abs(rel), "rb") as fh:
+            return hashlib.sha256(fh.read()).hexdigest()
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return "<unreadable>"
 
 
 def write_change_record(ctx: Ctx) -> Dict[str, Any]:
@@ -898,7 +976,8 @@ def write_change_record(ctx: Ctx) -> Dict[str, Any]:
     return {"path": rel, "sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(), "bytes": len(content)}
 
 
-def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str]) -> Dict[str, Any]:
+def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str], out: Dict[str, Any]) -> None:
+    """Dispatch a stage and put what there is to say about it, with the notices so far, into `out`."""
     led = ctx.led
     number = action["stage"]
     st = model.stage(number)
@@ -907,19 +986,29 @@ def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str])
         try:
             record = write_change_record(ctx)
         except (gitio.GitError, PipelineError) as exc:
-            led["awaiting"] = {"kind": "blocked", "summary": f"the change record could not be written: {exc}"}
-            ledger.history(led, f"BLOCKED: the change record could not be written: {exc}")
+            problem = f"the change record could not be written: {exc}"
+            ledger.history(led, f"BLOCKED: {problem}")
+            problem += (f". When the Start Point is wrong, run `ai_team set {ctx.slug} --start-point <the full hash>`; "
+                        f"then, or once git works again, `ai_team decide {ctx.slug} continue --dispatch`")
+            led["awaiting"] = {"kind": "blocked", "summary": problem}
             ledger.save(ctx.root, led)
-            raise PipelineError(f"the change record could not be written: {exc}")
+            raise PipelineError(problem)
+        seen = change_fingerprint(ctx)
         led["reviewed_change_record"] = {"sha256": record["sha256"], "round": led["round"],
-                                         "fingerprint": change_fingerprint(ctx)}
+                                         "fingerprint": seen, "blobs": gitio.blob_ids(ctx.root, seen)}
     seq = ledger.next_seq(led)
-    _rec(ctx, number)["dispatches"].append({"round": led["round"], "seq": seq, "at": time.time()})
+    # kept for a run that has to be repeated, without the words that say it is one
+    kept = direction[len(NO_REPORT + STILL_HOLDS):] if direction.startswith(NO_REPORT) else direction
+    run = {"round": led["round"], "seq": seq, "at": time.time(), "direction": kept}
+    if st.isolated:
+        run["checked"] = False  # until `returned` has looked at what the stage changed
+    _rec(ctx, number)["dispatches"].append(run)
     text = dispatch_text(ctx, number, direction)
     led["directions"].pop(str(number), None)
     led["rerun"].pop(str(number), None)
     led["gate_status"] = "IN_PROGRESS"
     ledger.history(led, f"Dispatched {st.label}, round {led['round']}" + (" (again)" if action.get("again") else ""))
+    _take_notices(ctx, out)  # not before: a dispatch that failed above leaves them to the next command
     ledger.save(ctx.root, led)
     snap = None
     if st.isolated:
@@ -937,8 +1026,8 @@ def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str])
                                    f"outside its area will not be checked this time.")
     else:
         guard.clear_active(ctx.root)
-    return {"stage": number, "label": st.label, "skill": model.qualified(st.skill), "runs_in": action["runs_in"],
-            "text": text, "say": action["say"], "snapshot": snap}
+    out["dispatch"] = {"stage": number, "label": st.label, "skill": model.qualified(st.skill),
+                       "runs_in": action["runs_in"], "text": text, "say": action["say"], "snapshot": snap}
 
 
 # --- commands ------------------------------------------------------------------------------------
@@ -972,10 +1061,14 @@ def next_action(ctx: Ctx, do_dispatch: bool = False, direction: Optional[str] = 
     action = evaluate(ctx)
     out: Dict[str, Any] = {"action": action}
     if do_dispatch and action["type"] == "dispatch":
-        _take_notices(ctx, out)
-        out["dispatch"] = perform_dispatch(ctx, action, direction)  # saves, then snapshots
+        perform_dispatch(ctx, action, direction, out)  # saves, then snapshots
         return _finish(ctx, out, save=False)
     return _finish(ctx, out)
+
+
+def _last_dispatch(led: ledger.Ledger) -> Optional[Tuple[int, Dict[str, Any]]]:
+    runs = [(int(n), d) for n, r in led["stages"].items() for d in r.get("dispatches", [])]
+    return max(runs, key=lambda run: run[1]["seq"], default=None)
 
 
 def returned(ctx: Ctx, number: Optional[int] = None, do_dispatch: bool = False,
@@ -988,15 +1081,16 @@ def returned(ctx: Ctx, number: Optional[int] = None, do_dispatch: bool = False,
         if active:
             number = int(active["stage"])
         else:
-            last = max(((d["seq"], int(n)) for n, r in led["stages"].items() for d in r.get("dispatches", [])),
-                       default=None)
+            last = _last_dispatch(led)
             if last is None:
                 raise PipelineError("no stage has been dispatched for this feature")
-            number = last[1]
+            number = last[0]
     st = model.stage(number)
     result: Dict[str, Any] = {"stage": st.label}
     runs = _rec(ctx, number).get("dispatches") or []
-    if st.isolated and not st.review and runs:
+    # Each dispatch is checked once: after that the tool itself has removed the active dispatch, and a second
+    # check would blame the stage for it.
+    if st.isolated and not st.review and runs and not runs[-1].get("checked"):
         folder = snapshot.folder_for(ctx.slug, runs[-1]["seq"], number)
         manifest = snapshot.load(ctx.root, folder)
         if manifest is not None:
@@ -1024,6 +1118,8 @@ def returned(ctx: Ctx, number: Optional[int] = None, do_dispatch: bool = False,
                 led["awaiting"] = {"kind": "blocked", "stage": number, "summary": moved}
                 ledger.history(led, f"BLOCKED: {moved}")
             result["outside_area"] = found
+    if runs:
+        runs[-1]["checked"] = True
     guard.clear_active(ctx.root)
     h = ctx.handoff(number)
     result["handoff"] = {"path": h.path, "exists": h.exists, "status": h.status, "round": h.round,
@@ -1033,6 +1129,59 @@ def returned(ctx: Ctx, number: Optional[int] = None, do_dispatch: bool = False,
     out = next_action(ctx, do_dispatch, direction)
     out["returned"] = result
     return out
+
+
+def go_on(ctx: Ctx, do_dispatch: bool = False, direction: Optional[str] = None) -> Dict[str, Any]:
+    """`next_action`, but a stage whose turn was cut off before `returned` gets its check first.
+
+    Not while a question is open: nothing is dispatched then, and a violation would replace the question.
+    A look (no `do_dispatch`) checks only a stage that wrote its handoff: another may still be running.
+    """
+    last = _last_dispatch(ctx.led)
+    if last and last[1].get("checked") is False and not ctx.led.get("awaiting") \
+            and (do_dispatch or current_handoff(ctx, last[0])):
+        return returned(ctx, last[0], do_dispatch, direction)
+    return next_action(ctx, do_dispatch, direction)
+
+
+def _drop_check(ctx: Ctx, why: str) -> None:
+    """What an interrupted stage changed can no longer be told apart, such as after a stash, commit or merge."""
+    last = _last_dispatch(ctx.led)
+    if not last or last[1].get("checked") is not False:
+        return
+    last[1]["checked"] = True
+    active = guard.read_active(ctx.root)
+    if active and active.get("slug") == ctx.slug:
+        guard.clear_active(ctx.root)
+    st = model.stage(last[0])
+    if st.writes:
+        ledger.notice(ctx.led, f"{st.label} was interrupted, and what it changed outside its area was not checked, "
+                               f"since {why}. Look through its changes yourself.")
+
+
+def _put_back(ctx: Ctx, aw: Dict[str, Any]) -> Dict[str, List[str]]:
+    """Put back the files of a violation, except where the base was merged in since and changed the file too.
+
+    Answers the question. When a file is left, the next one is open: what the user puts right by hand while a
+    stage runs would look like that stage's work."""
+    led = ctx.led
+    manifest = snapshot.load(ctx.root, aw["snapshot"]) or {}
+    before = manifest.get("head")
+    base = (led.get("merge") or {}).get("merge_head") or led.get("start_point")
+    theirs = (set(gitio.diff_names(ctx.root, f"{before}...{base}"))
+              if before and base and base != manifest.get("merge_head") else set())
+    paths = [f["path"] for f in aw["files"]]
+    res = snapshot.revert(ctx.root, aw["snapshot"], [p for p in paths if p not in theirs])
+    left = [p for p in paths if p in theirs]
+    said = [f"Could not put back: {', '.join(res['failed'])}."] if res["failed"] else []
+    if left:  # the copy from before the stage would undo what the base changed there
+        said.append(f"Not put back, since the base that was merged in changed it too: {', '.join(left)}.")
+    led["awaiting"] = {
+        "kind": "blocked", "stage": aw["stage"],
+        "summary": " ".join([*said, f"Take out by hand what {model.stage(aw['stage']).label} changed there, or leave "
+                                    f"it, before the feature goes on."]),
+    } if said else None
+    return {"reverted": res["reverted"], "failed": res["failed"] + left}
 
 
 def _reset_stage(ctx: Ctx, number: int) -> None:
@@ -1123,6 +1272,15 @@ def decide(ctx: Ctx, decision: str, text: Optional[str] = None, area: Optional[s
     elif decision in ("continue", "accept"):
         if kind in ("design_gate", "mockup_gate"):
             raise PipelineError("continue is not an approval: approve, request a change, or stop")
+        if decision == "continue" and kind == "violation":
+            raise PipelineError("continue does not say what becomes of the files the stage changed: `revert` puts "
+                                "them back and runs the stage again, `discard` puts them back and goes on, `accept` "
+                                "keeps them, `stop` stops the feature. Run the one the user's words choose, and ask "
+                                "the user when none fits")
+        if decision == "continue" and kind == "user" and aw.get("status") == "DEFECTS":
+            raise PipelineError("continue does not say what becomes of the finding: `accept` leaves it as it is, "
+                                "`change --area '<area>' --text '<their words>'` has it changed, `stop` stops "
+                                "the feature. Run the one the user's words choose, and ask the user when none fits")
         if kind == "user":
             _close_user_items(ctx)
             led["awaiting"] = None
@@ -1193,15 +1351,14 @@ def decide(ctx: Ctx, decision: str, text: Optional[str] = None, area: Optional[s
     elif decision == "revert":
         if kind != "violation":
             raise PipelineError("there is nothing to revert: no stage changed files outside its area")
-        res = snapshot.revert(ctx.root, aw["snapshot"], [f["path"] for f in aw["files"]])
+        res = _put_back(ctx, aw)
         said["reverted"] = res
         stage_no = aw["stage"]
-        led["awaiting"] = None
         for n in range(stage_no, model.LAST_STAGE + 1):
             if _rec(ctx, n)["status"] == "DONE":
                 _reset_stage(ctx, n)
         led["round"] += 1
-        files = ", ".join(f["path"] for f in aw["files"])
+        files = ", ".join(res["reverted"]) or "nothing"
         own_area = model.stage(stage_no).writes
         own = [f["path"] for f in aw["files"] if f.get("area") == own_area]
         others = [f["path"] for f in aw["files"] if f.get("area") != own_area]
@@ -1211,27 +1368,23 @@ def decide(ctx: Ctx, decision: str, text: Optional[str] = None, area: Optional[s
                          f"ADR's Allowed Blast Radius, or the Files line on a fast path)")
         if others:
             parts.append(f"{', '.join(others)} lie outside your area")
+        left = f", except {', '.join(res['failed'])}: leave that to the user" if res["failed"] else ""
         led["directions"][str(stage_no)] = (
-            f"Your last run changed files it may not change, and they were put back: {'; '.join(parts)}. "
+            f"Your last run changed files it may not change: {'; '.join(parts)}. They were put back{left}. "
             f"If your work needs one of them, report ESCALATE: blocked on ADR for a file of your area, else on "
             f"the area the file lies in.")
         ledger.history(led, f"Reverted {files}; {model.stage(stage_no).label} runs again, round {led['round']}")
-        if res["failed"]:
-            ledger.notice(led, "Could not put back: " + ", ".join(res["failed"]))
     elif decision == "discard":
         if kind != "violation":
             raise PipelineError("there is nothing to put back: no stage changed files outside its area")
-        res = snapshot.revert(ctx.root, aw["snapshot"], [f["path"] for f in aw["files"]])
+        res = _put_back(ctx, aw)
         said["reverted"] = res
-        led["awaiting"] = None
-        files = ", ".join(f["path"] for f in aw["files"])
+        files = ", ".join(res["reverted"]) or "nothing"
         ledger.history(led, f"Put back {files}; the work of {model.stage(aw['stage']).label} stands")
-        if res["failed"]:
-            ledger.notice(led, "Could not put back: " + ", ".join(res["failed"]))
     else:
         raise PipelineError(f"unknown decision '{decision}'")
 
-    out = next_action(ctx, do_dispatch, direction)
+    out = go_on(ctx, do_dispatch, direction)
     out["decided"] = said
     return out
 
@@ -1268,6 +1421,15 @@ def validate_slug(root: str, slug: str) -> None:
         raise PipelineError(f"the branch {branch} exists already")  # the worktree's own branch is no clash
 
 
+def _commit_hash(root: str, ref: str) -> str:
+    """The full hash of a Start Point: a name such as HEAD would move with every commit."""
+    found = gitio.rev_parse(root, ref + "^{commit}")
+    if not found:
+        raise PipelineError(f"--start-point {ref} names no commit in this repository: give the full hash that "
+                            f"`git rev-parse` prints for the commit the feature's changes are counted from")
+    return found
+
+
 def _fast_path_files(root: str, files: List[str]) -> List[str]:
     """Files of a fast path; a file in Infra is refused, since a fast path does not run Infra."""
     project = projmod.load(root)
@@ -1276,6 +1438,10 @@ def _fast_path_files(root: str, files: List[str]) -> List[str]:
     if infra:
         raise PipelineError(f"{', '.join(infra)} lies in Infra, which a fast path does not build: narrow the "
                             f"change, or run it through all the stages")
+    wide = [f for f in files if _is_wide(root, f)]
+    if wide:
+        raise PipelineError(f"{', '.join(wide)}: a folder or a pattern lets no stage change the files in it. Name "
+                            f"each file, or run the change through all the stages")
     return files
 
 
@@ -1286,6 +1452,7 @@ def new_feature(root: str, slug: str, request: str, workflow: str, start_point: 
     validate_slug(root, slug)
     if workflow not in ("in-place", "worktree"):
         raise PipelineError("--workflow is in-place or worktree")
+    start_point = _commit_hash(root, start_point)
     led = ledger.new_ledger(slug, request, workflow, base, start_point, lane)
     if short:
         led["request_short"] = short
@@ -1318,6 +1485,7 @@ def recover(root: str, slug: str, workflow: str, start_point: str, base: Optiona
     if os.path.isfile(os.path.join(root, *model.ledger_md_path(slug).split("/"))):
         raise PipelineError(f"'{slug}' has a markdown ledger from before pipeline 8.0, which this version does "
                             f"not read")
+    start_point = _commit_hash(root, start_point)
     led = ledger.new_ledger(slug, f"(recovered) {slug}", workflow, base, start_point)
     ctx = Ctx(root, slug, led, skill_dir)
     for st in model.STAGES:
@@ -1366,6 +1534,7 @@ def fast_path(ctx: Ctx, op: str, path: Optional[str] = None, files: Optional[Lis
         fast = led.get("fast_path")
         if not fast:
             raise PipelineError("the feature is not on a fast path")
+        _drop_check(ctx, "the feature left its fast path, and with it the list of files it was checked against")
         edge_items = [i for i in (aw or {}).get("items", []) if i.get("edge")] if aw and aw["kind"] == "fast_path_edge" else []
         for n, rec in led["stages"].items():
             if rec.get("skip_reason") == "fast path":
@@ -1396,6 +1565,7 @@ def route_conflicts(ctx: Ctx, base: str, do_dispatch: bool = False) -> Dict[str,
     files = gitio.unmerged_files(ctx.root)
     if not files:
         raise PipelineError("git reports no conflicting file")
+    _drop_check(ctx, "the base was merged in after it")
     merge_head = gitio.rev_parse(ctx.root, "MERGE_HEAD")
     items = []
     for f in files:
@@ -1412,23 +1582,30 @@ def route_conflicts(ctx: Ctx, base: str, do_dispatch: bool = False) -> Dict[str,
                      "conflict", f"merge conflict with {base} in {', '.join(mine)}", None)
     if owners:
         backward_route(ctx, owners[0], f"merge conflict with {base}")
+    elif _rec(ctx, model.MERGE_STAGE)["status"] == "DONE":  # delivered: it is tested and reviewed on the new base
+        first = next((n for n in (model.AREA_OWNER["Tests"],) + model.REVIEW_STAGES
+                      if _rec(ctx, n)["status"] != "SKIPPED"), model.MERGE_STAGE)
+        backward_route(ctx, first, f"{base} was merged in after delivery")
     for owner in owners:
         mine = [i["path"] for i in items if i["owner"] == owner]
-        led["directions"][str(owner)] = f"Resolve the merge conflict with {base} in {', '.join(mine)}."
+        led["directions"][str(owner)] = f"{CONFLICT}{base} in {', '.join(mine)}."
     led["updated_round"] = led["round"]  # this is the Update; Testing does not ask for another
-    unowned = [i["path"] for i in items if not i["owner"]]
-    if unowned:
-        led["awaiting"] = {"kind": "conflict_unowned", "files": unowned,
-                           "summary": "conflicting files that no running stage writes (no area, or the area of "
-                                      "a skipped stage) are the user's to resolve"}
-        ledger.history(led, "BLOCKED: conflicts in files no running stage writes: " + ", ".join(unowned))
+    if (led.get("awaiting") or {}).get("kind") == "conflict_unowned":
+        led["awaiting"] = None  # about an earlier merge; any other open question comes before this merge's files
     return next_action(ctx, do_dispatch)
 
 
 def _drop_merge(ctx: Ctx, why: str) -> None:
     led = ctx.led
-    if not led.get("merge"):
+    merge = led.get("merge")
+    if not merge:
         return
+    for key in {str(item["owner"]) for item in merge["files"] if item.get("owner")}:
+        run = (led["stages"][key].get("dispatches") or [{}])[-1]
+        if (led["directions"].get(key) or run.get("direction") or "").startswith(CONFLICT):
+            led["directions"].pop(key, None)
+            run.pop("direction", None)
+            led["rerun"][key] = f"Run again: the merge with {merge['base']} was dropped, and its conflicts with it."
     led["merge"] = None
     led["active_defects"] = [d for d in led["active_defects"] if d.get("kind") != "conflict"]
     if (led.get("awaiting") or {}).get("kind") == "conflict_unowned":
@@ -1448,6 +1625,7 @@ def merged(ctx: Ctx, do_dispatch: bool = False) -> Dict[str, Any]:
     if merge.get("merge_head") and not gitio.is_ancestor(ctx.root, merge["merge_head"]):
         raise PipelineError("the base commit of that merge is not part of this branch: the merge was not "
                             "completed (it was aborted?). Run Update again.")
+    _drop_check(ctx, "the merge was completed after it")
     led["start_point"] = merge["merge_head"] or led["start_point"]
     led["merge"] = None
     led["updated_round"] = led["round"]
@@ -1459,15 +1637,18 @@ def updated(ctx: Ctx, start_point: Optional[str] = None, do_dispatch: bool = Fal
             direction: Optional[str] = None) -> Dict[str, Any]:
     """Update of the worktree workflow is done: clean merge (new Start Point) or nothing to bring in."""
     led = ctx.led
+    if start_point:
+        start_point = _commit_hash(ctx.root, start_point)
     if led.get("merge") and not gitio.rev_parse(ctx.root, "MERGE_HEAD"):
         _drop_merge(ctx, "a clean Update replaced the merge that was aborted")
     if start_point:
+        _drop_check(ctx, "the base was merged in after it")
         led["start_point"] = start_point
         ledger.history(led, f"Update: merged the base; Start Point {start_point}")
     else:
         ledger.history(led, "Update: the branch is up to date with its base")
     led["updated_round"] = led["round"]
-    return next_action(ctx, do_dispatch, direction)
+    return go_on(ctx, do_dispatch, direction)
 
 
 def run_scans(ctx: Ctx, do_dispatch: bool = False, direction: Optional[str] = None) -> Dict[str, Any]:
@@ -1553,10 +1734,18 @@ def verify_delivery(ctx: Ctx) -> Dict[str, Any]:
         raise PipelineError("no change record was reviewed for this feature")
     now = change_fingerprint(ctx)
     before = reviewed.get("fingerprint") or {}
-    changed = sorted(p for p in set(before) | set(now) if before.get(p) != now.get(p))
+    changed = {p for p in now if p not in before or now[p] != before[p]}
+    # a path that git lists no more went back to the Start Point, unless the review saw the file as it is now
+    changed |= {p for p in before if p not in now and before[p] != _content_hash(ctx, p)}
+    blobs = reviewed.get("blobs")
+    if blobs is None:  # an older version recorded a staged rename without its old path
+        changed -= {p for p in now if p not in before and now[p] is None}
+    else:  # a checkout or `git stash pop` can rewrite line endings: what a commit would hold is the same then
+        ids = gitio.blob_ids(ctx.root, sorted(changed & set(blobs)))
+        changed -= {p for p in ids if ids[p] == blobs[p]}
     out: Dict[str, Any] = {"unchanged": not changed, "paths": sorted(now)}
     if changed:
-        out["changed_paths"] = changed
+        out["changed_paths"] = sorted(changed)
     return out
 
 
@@ -1605,6 +1794,17 @@ def delivered(ctx: Ctx, commit: Optional[str] = None) -> Dict[str, Any]:
     return _finish(ctx, {"action": {"type": "ready", "say": "The feature is READY_FOR_MERGE."}})
 
 
+def _committed_as_reviewed(ctx: Ctx, path: str) -> bool:
+    """Does HEAD hold what the review saw of a path, whatever a checkout has made of the file since?"""
+    reviewed = ctx.led["reviewed_change_record"]
+    before = reviewed.get("fingerprint") or {}
+    stored = gitio.stored_file(ctx.root, "HEAD", path)
+    if stored is None:
+        return path in before and before[path] is None
+    return (hashlib.sha256(stored).hexdigest() == before.get(path)
+            or gitio.rev_parse(ctx.root, f"HEAD:{path}") == (reviewed.get("blobs") or {}).get(path))
+
+
 def verify_delivered(ctx: Ctx) -> Dict[str, Any]:
     """The check before a step the user orders: is the feature unchanged since delivery?"""
     led = ctx.led
@@ -1618,13 +1818,14 @@ def verify_delivered(ctx: Ctx) -> Dict[str, Any]:
         ok = bool(delivered) and head == delivered and not dirty
         return {"ready": True, "unchanged": ok, "head": head, "delivered_commit": led.get("delivered_commit"),
                 "uncommitted": dirty}
-    if dirty:
-        check = verify_delivery(ctx)
-        return {"ready": True, "state": "uncommitted", **check}
-    names = set(gitio.diff_names(root, led["start_point"]))
-    reviewed = set((led.get("reviewed_change_record") or {}).get("fingerprint") or {})
-    return {"ready": True, "unchanged": names == reviewed, "state": "committed", "paths": sorted(names),
-            "unexpected": sorted(names - reviewed), "missing": sorted(reviewed - names)}
+    check = verify_delivery(ctx)
+    if not dirty and not check["unchanged"]:
+        # a checkout can rewrite line endings (core.autocrlf): the committed content is what a push or merge takes
+        changed = [p for p in check.pop("changed_paths") if not _committed_as_reviewed(ctx, p)]
+        check["unchanged"] = not changed
+        if changed:
+            check["changed_paths"] = changed
+    return {"ready": True, "state": "uncommitted" if dirty else "committed", **check}
 
 
 # --- other ledger edits ------------------------------------------------------------------------------
@@ -1634,21 +1835,27 @@ def set_fields(ctx: Ctx, gate_status: Optional[str] = None, design_gate_pending:
                history_line: Optional[str] = None) -> Dict[str, Any]:
     led = ctx.led
     before = led["gate_status"]
+    if start_point:
+        start_point = _commit_hash(ctx.root, start_point)
     if gate_status:
         if gate_status not in model.GATE_STATUSES:
             raise PipelineError(f"gate status is one of {', '.join(model.GATE_STATUSES)}")
         led["gate_status"] = gate_status
         if gate_status == "REJECTED":
             _drop_merge(ctx, "the feature is shelved; the base is merged again when it resumes")
+            _drop_check(ctx, "the feature was shelved after it")
         if gate_status == "IN_PROGRESS":
             if (led.get("awaiting") or {}).get("kind") in ("design_gate", "mockup_gate"):
                 led["awaiting"] = None
             if before == "REJECTED":  # resumed: a new round, and the current stage starts afresh
                 led["round"] += 1
                 cur = ledger.current_stage(led)
-                if cur <= model.LAST_STAGE:
-                    led["rerun"][str(cur)] = ("The feature was shelved and is resumed: take up the work where it "
-                                              "stands in the folder.")
+                if cur <= model.LAST_STAGE and _rec(ctx, cur).get("dispatches"):
+                    earlier = _direction(ctx, cur)  # why it was to run, such as a new design or the user's answer
+                    for words in (NO_REPORT, RESUMED):
+                        earlier = earlier.removeprefix(words).removeprefix(STILL_HOLDS)
+                    led["directions"].pop(str(cur), None)
+                    led["rerun"][str(cur)] = RESUMED + (STILL_HOLDS + earlier if earlier else "")
                 ledger.history(led, f"Resumed, round {led['round']}")
     if design_gate_pending and led["design_gate"] != model.FAST_PATH_GATE:
         led["design_gate"] = "PENDING"
@@ -1707,19 +1914,26 @@ def purge(ctx: Ctx) -> Dict[str, Any]:
 
 def status_all(root: str) -> Dict[str, Any]:
     folder = os.path.join(root, *model.STATE_DIR.split("/"))
-    features = []
+    features, unreadable = [], []
     if os.path.isdir(folder):
         for name in sorted(os.listdir(folder)):
             if name.endswith("-pipeline.json"):
                 slug = name[: -len("-pipeline.json")]
                 try:
                     led = ledger.load(root, slug)
-                except (OSError, ValueError):
-                    continue
-                cur = ledger.current_stage(led)
-                features.append({"slug": slug, "gate_status": led["gate_status"], "round": led["round"],
-                                 "current_stage": model.stage(cur).label if cur <= model.LAST_STAGE else "none",
-                                 "waiting_on": (led.get("awaiting") or {}).get("summary")})
+                    cur = ledger.current_stage(led)
+                    features.append({"slug": slug, "gate_status": led["gate_status"], "round": led["round"],
+                                     "current_stage": model.stage(cur).label if cur <= model.LAST_STAGE else "none",
+                                     "waiting_on": (led.get("awaiting") or {}).get("summary")})
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    unreadable.append({"slug": slug, "error": f"{type(exc).__name__}: {exc}"})
     active = [f for f in features if f["gate_status"] not in ("READY_FOR_MERGE", "REJECTED")]
-    return {"ok": True, "features": features, "active": [f["slug"] for f in active],
-            "rejected": [f["slug"] for f in features if f["gate_status"] == "REJECTED"]}
+    out: Dict[str, Any] = {"ok": not unreadable, "features": features, "active": [f["slug"] for f in active],
+                           "rejected": [f["slug"] for f in features if f["gate_status"] == "REJECTED"]}
+    if unreadable:
+        out["unreadable"] = unreadable
+        out["error"] = (f"the ledger of {', '.join(u['slug'] for u in unreadable)} cannot be read, so its feature "
+                        f"may be in development here: start no other. The user repairs "
+                        f"{model.ledger_json_path('<slug>')}, or moves it and the .md file beside it out of that "
+                        f"folder; then `ai_team recover` makes a new ledger from the feature's artifacts")
+    return out

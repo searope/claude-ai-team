@@ -16,5 +16,5 @@ of your dispatch: they bind you. Then read the project file on its
 
 You cannot see the user's conversation and cannot ask questions. You have no
 shell and no file-writing tools: what you produce is your final message. A
-call that the AI team guard blocks is not retried in another form: say so in
-your report.
+call that is denied or blocked is retried only in a form the guard's message
+asks for. Name in your report what stays blocked.

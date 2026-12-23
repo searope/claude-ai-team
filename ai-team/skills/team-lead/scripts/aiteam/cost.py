@@ -1,8 +1,11 @@
 """Tokens per pipeline stage, read from Claude Code's session transcripts.
 
-Claude Code keeps one JSONL file per session under ~/.claude/projects/, and the
-subagents' transcripts beside it. A stage's subagent starts with its dispatch, so
-the `Stage:` and `Round:` lines of the first prompt say which stage it ran.
+Claude Code keeps one JSONL file per session under ~/.claude/projects/, or where
+CLAUDE_CONFIG_DIR points, and the subagents' transcripts beside it, in a `subagents`
+folder. A stage's subagent starts with its dispatch, so the `Stage:` and `Round:` lines of
+the first prompt say which stage it ran.
+Only those files are read: Discovery runs in the main session, whose tokens before and after
+it are no stage's, and the main sessions can be gigabytes.
 The transcript format is Claude Code's own and may change: this report is
 best-effort, and says so when it finds nothing it can read.
 """
@@ -10,6 +13,7 @@ best-effort, and says so when it finds nothing it can read.
 from __future__ import annotations
 
 import glob
+import itertools
 import json
 import os
 import re
@@ -35,6 +39,10 @@ def _text_of(content: Any) -> str:
                     parts.append(_text_of(block["content"]))
         return "\n".join(parts)
     return ""
+
+
+def _message(obj: Dict[str, Any]) -> Dict[str, Any]:
+    return obj["message"] if isinstance(obj.get("message"), dict) else {}
 
 
 def _dispatch_of(text: str) -> Optional[Tuple[str, int, str, int]]:
@@ -63,17 +71,24 @@ def _lines(path: str) -> Iterable[Dict[str, Any]]:
         return
 
 
+def _opens_with_dispatch(path: str) -> bool:
+    """One of the first lines is a dispatch; the skill's text can stand before it."""
+    return any(obj.get("type") == "user" and _dispatch_of(_text_of(_message(obj).get("content")))
+               for obj in itertools.islice(_lines(path), 5))
+
+
 def scan(projects_dir: str, days: float = 30, slug: Optional[str] = None) -> Dict[str, Any]:
     since = time.time() - days * 86400
-    files = [p for p in glob.glob(os.path.join(projects_dir, "**", "*.jsonl"), recursive=True)
+    found = [p for p in glob.glob(os.path.join(projects_dir, "**", "subagents", "**", "*.jsonl"), recursive=True)
              if os.path.getmtime(p) >= since]
+    files = [p for p in dict.fromkeys(found) if _opens_with_dispatch(p)]
     groups: Dict[Tuple[str, str], Dict[str, Any]] = {}
     for path in files:
         for obj in _lines(path):
             agent = obj.get("agentId") or ("sidechain" if obj.get("isSidechain") else "main")
             key = (path, str(agent))
             g = groups.setdefault(key, {"dispatch": None, "usage": {}})
-            msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+            msg = _message(obj)
             if obj.get("type") == "user" and g["dispatch"] is None:
                 g["dispatch"] = _dispatch_of(_text_of(msg.get("content")))
             if obj.get("type") == "assistant" and isinstance(msg.get("usage"), dict):
@@ -101,12 +116,14 @@ def scan(projects_dir: str, days: float = 30, slug: Optional[str] = None) -> Dic
                     entry[f] += int(value)
     ordered = dict(sorted(stages.items(), key=lambda kv: int(kv[0].split(".")[0])))
     out: Dict[str, Any] = {"ok": True, "projects_dir": projects_dir, "days": days, "transcripts": len(files),
-                           "stages": ordered, "unattributed_sessions_or_agents": unattributed}
+                           "skipped_transcripts": len(found) - len(files), "stages": ordered,
+                           "unattributed_sessions_or_agents": unattributed}
     if not ordered:
-        out["note"] = ("No stage dispatch was found in the transcripts. The transcript format may differ "
+        out["note"] = ("No stage dispatch was found in the subagents' transcripts. The transcript format may differ "
                        "from what this report reads; Claude Code's /cost and the Console show totals.")
     else:
         out["note"] = ("Input tokens include cache reads and writes separately. Discovery runs in the main "
-                       "conversation and is not counted here. Compare stages by output and input tokens "
+                       "conversation and is not counted here. The skipped transcripts are of subagents that ran "
+                       "no stage. Compare stages by output and input tokens "
                        "before moving one to a cheaper model.")
     return out

@@ -49,6 +49,29 @@ def infra_impact(adr_text: Optional[str]) -> Optional[bool]:
     return _yes_no(adr_text, "Infra Impact")
 
 
+# a list item's first word that looks like a path, though not in backticks
+_BARE_PATH = re.compile(r"[^\s`]*/[^\s`]*|[\w.@-]*\w\.[A-Za-z]\w{0,7}")
+# the same as a whole bold word, which is no label of the next field
+_BOLD_PATH = re.compile(r"\*\*[^\s*`]*\w\.[A-Za-z]\w*\*\*")
+# an item that starts with one file or several, such as `a`, `b` and `c`, or `old` -> `new`
+_FILE_ITEM = re.compile(r"\s*(?P<files>`[^`]+`(?:\s*(?:[,;&+/→]|->|,?\s*\band\b)\s*`[^`]+`)*)\s*(?P<note>.*)$")
+# a file without an extension that an item names after another one
+_FILE_NAME = re.compile(r"[A-Z][a-z]+file")  # Dockerfile, Makefile, Jenkinsfile
+# the lines of a file that its item is about: `src/app.py:12-30`
+_LINES = re.compile(r":\d[\d:,-]*$")
+# words by which an item may say that its file is left alone, such as `read only` or `must not change`
+LEFT_ALONE = re.compile(r"\b(?:no|not|never|nothing|without|unchanged|untouched|unaffected|unmodified|excluded|stays?"
+                        r"|remains?|keeps?|for reference|as[ -]is|out of scope|left (?:alone|as|out)"
+                        r"|only (?:read|imported|called|used)|(?:read|imported|called|used)[ -]only)\b|n['’]t\b",
+                        re.IGNORECASE)
+# the name of a group whose files are left alone, such as `Unchanged:` or `Files left alone (read only):`
+_LEFT_ALONE_GROUP = re.compile(r"(?:files? )?(?:that )?(?:(?:are|be|do|leave|left|must|stay|remain|to) )*"
+                               r"(?:unchanged|untouched|unmodified"
+                               r"|excluded|read[- ]only|for reference|out of scope|alone|as (?:is|they are)"
+                               r"|(?:not|don['’]t) (?:to )?(?:be )?(?:change|touch|modif)\w*)(?: files?)?\s*(?:$|[-—–:;,(])",
+                               re.IGNORECASE)
+# the one item of an empty list, with its reason or without: `none`, `none: only CI changes`
+_NONE = re.compile(r"[`*_(]*(?:none|nothing)[`*_)]*\s*(?:$|[-—–:;.(])", re.IGNORECASE)
 _LABEL_RX = {
     which: re.compile(rf"Allowed Blast Radius\s*\(\s*{which}\s*\)", re.IGNORECASE)
     for which in ("Source", "Infra")
@@ -65,7 +88,13 @@ def blast_radius_read(adr_text: Optional[str], which: str) -> Dict[str, object]:
 
     The label is a heading or a bold label; it is followed by a list, one item per
     file, starting with the path in backticks, or the one item `none`. A mention of
-    the label in prose is not the label.
+    the label in prose is not the label. An item that starts with several files names them all.
+    An item may wrap: a line indented deeper than its item belongs to it, and any other line of
+    text ends the list. The files under the name of a group are read, unless the name says that
+    they are left alone; the name counts as a part of each item's text. `bare` holds the items
+    that may name a file to change without backticks, each as its first word and its text: whether
+    the word is a path, only the project can tell. An item that goes on in prose, or whose words
+    may say that the file is left alone, is not among them.
     """
     result: Dict[str, object] = {"found": False, "none": False, "entries": []}
     if not adr_text:
@@ -82,7 +111,8 @@ def blast_radius_read(adr_text: Optional[str], which: str) -> Dict[str, object]:
     entries: List[Tuple[str, str]] = []
     head = _LABEL_RX[which].split(lines[start], maxsplit=1)[1]
     head = re.sub(r"^[\s*:]+", "", head).strip()
-    if head.lower().strip("`. ") in ("none", "nothing"):
+    below = next((line.strip() for line in lines[start + 1:] if line.strip()), "")
+    if _NONE.match(head or below):
         result["none"] = True
     elif head:
         toks = re.findall(r"`([^`]+)`", head)
@@ -91,29 +121,62 @@ def blast_radius_read(adr_text: Optional[str], which: str) -> Dict[str, object]:
         if not toks:
             result["unreadable_head"] = head
     in_list = False
+    first_indent = item_indent = 0
+    wrapped = names_file = False
+    items: List[Tuple[List[str], List[str]]] = []  # the files of each item, and the lines of its text
+    bare_items: List[Tuple[str, List[str]]] = []
+    text: List[str] = []  # the lines of the last item
+    group = (0, "")  # the indent of the last group, and its name
     for line in lines[start + 1:]:
         stripped = line.strip()
         if not stripped:
             continue
         if stripped.startswith("#") or any(r.search(stripped) for r in _LABEL_LINE.values()):
             break
+        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
         item = re.match(r"^(?:[-*+]|\d+\.)\s+(?P<body>.*)$", stripped)
         if not item:
-            if in_list:
+            if in_list and indent <= item_indent:
                 break  # a paragraph after the list ends it
-            continue  # prose between the label and its list
+            text.append(stripped)
+            wrapped = wrapped or names_file
+            continue  # the rest of a wrapped item, or prose between the label and its list
+        if wrapped and indent > item_indent:
+            continue  # a list inside the wrapped text of a file's item, such as the files it leaves alone
         body = item.group("body")
-        if body.startswith("**") and not body.startswith("**`"):
+        if body.startswith("**") and not (body.startswith("**`") or _BOLD_PATH.match(body) or _NONE.match(body)):
             break  # the next labelled field of a flat list
-        in_list = True
+        if not in_list:
+            first_indent = indent
+        in_list, wrapped, names_file, item_indent, text = True, False, False, indent, []
         body = body.strip("*")
-        if body.lower().strip(". ") in ("none", "nothing"):
+        if _NONE.match(body):
             result["none"] = True
             continue
-        m = re.match(r"\s*`([^`]+)`\s*(?P<note>.*)$", body)
+        m = _FILE_ITEM.match(body)
+        bare = _BARE_PATH.fullmatch((body.split() or [""])[0].strip("`\"'*_()[],:;."))
+        names_file = bool(m or bare)  # else it is the name of a group, whose files are listed under it
+        if not names_file:
+            wrapped, group = bool(_LEFT_ALONE_GROUP.match(body)), (indent, body)
         if m:
-            entries.append((to_posix(m.group(1).strip()), m.group("note").strip(" -—:;,")))
+            first, *more = [_LINES.sub("", name.strip()) for name in re.findall(r"`([^`]+)`", m.group("files"))]
+            # what follows the first may also be a name in that file, such as `Save()`, or an address
+            more = [name for name in more if _FILE_NAME.fullmatch(name)
+                    or _BARE_PATH.fullmatch(name) and not name.startswith("/")]
+            text.append(m.group("note").strip(" -—:;,"))
+            if indent > group[0]:
+                text.append(group[1])
+            items.append(([to_posix(name) for name in (first, *more)], text))
+        elif indent == first_indent:
+            word, _, rest = body.strip().partition(" ")
+            if not rest.strip()[:1].isalnum() or word.endswith((",", ":", ";")):  # else it is prose
+                word = re.split(r"::|#|:\d", word)[0]  # a function or a line of the file
+                text.append(body.strip())
+                bare_items.append((to_posix(word.strip("\"'*()[],:;").rstrip(".")), text))
+    entries += [(name, " ".join(lines)) for names, lines in items for name in names]
     result["entries"] = entries
+    bare_texts = [(word, " ".join(lines)) for word, lines in bare_items]
+    result["bare"] = [(word, said) for word, said in bare_texts if not LEFT_ALONE.search(said.partition(" ")[2])]
     if entries or result["none"]:
         result.pop("unreadable_head", None)
     return result
@@ -150,8 +213,10 @@ _HFIELD_NAMES = ("status", "round", "blocked on", "reason", "files touched")
 def split_areas(raw: str) -> List[str]:
     """`Source, Tests` -> ['Source', 'Tests']; an unknown name is kept as '?name'."""
     areas: List[str] = []
-    for part in re.split(r"\s*(?:,|;|&|\band\b|\s/\s)\s*", raw or ""):
-        part = re.sub(r"\(.*?\)", "", part)
+    raw, before = raw or "", None
+    while raw != before:  # what stands in parentheses names no area; the innermost first
+        before, raw = raw, re.sub(r"\([^()]*\)", "", raw)
+    for part in re.split(r"\s*(?:,|;|&|\band\b|\s/\s)\s*", raw):
         part = re.split(r"\s[-—–:]\s|:\s", part)[0].strip()
         if not part or part.strip("`*_ .").lower() in ("none", "n/a", "-", "nothing"):
             continue

@@ -122,5 +122,5 @@ is `ask_user` with the kind `fast_path_edge`. Then:
   - *Stay on the fast path:* the user answers what was open, narrows the
     change, or changes the rule in the project file. Check the conditions
     once more. If they hold, run `ai_team fast-path <slug> stay --direction
-    "<the answer>" [--files <the files, when they changed>] --dispatch`.
+    '<the answer>' [--files <the files, when they changed>] --dispatch`.
   - *Stop the feature:* `Stop` of the feature's git workflow.

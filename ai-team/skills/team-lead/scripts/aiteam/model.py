@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-PIPELINE_VERSION = "8.1"
+PIPELINE_VERSION = "8.2"
 LEDGER_SCHEMA = 1
 
 AREAS = ("Spec", "Copy", "UI spec", "ADR", "Source", "Tests", "Infra")

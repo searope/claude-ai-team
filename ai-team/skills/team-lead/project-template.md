@@ -60,8 +60,9 @@ files, but takes no screenshots and cannot check how the page renders.
 
 `ai_team.py` runs these once per round, before its first review, from the feature's folder, and
 gives the reviewers their output. A scan fails on a non-zero exit code, or when
-its output matches the pattern after `fails when`. Each is a list item with the
-command in backticks. `ai_team.py propose-gates` suggests them for the stack.
+its output matches the regular expression in backticks after `fails when`,
+in upper or lower case. Each is a list item with the command in backticks.
+`ai_team.py propose-gates` suggests them for the stack.
 The user approves a list once, and again whenever it changes.
 
 List the commands of the project's gates here as well, the tests among them.

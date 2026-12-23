@@ -149,6 +149,24 @@ class Project:
         """The gate commands that no scan runs: that these pass is the word of the stage that ran them."""
         return [c for c in self.gate_commands if not any(same_check(c, s.command) for s in self.scans)]
 
+    @property
+    def scan_problems(self) -> List[str]:
+        """What the file says about scans and ai_team cannot read or use."""
+        found: List[str] = []
+        if len(re.findall(r"^##[ \t]+Scans[ \t]*$", self.text, re.MULTILINE | re.IGNORECASE)) > 1:
+            found.append("the project file has more than one `## Scans` section, and only the first is read: put "
+                         "every scan under the first and delete the others")
+        for item in _scan_items(self.text):
+            scan = _scan(item)
+            if scan.fails_when is None and re.search(r"fails\s+when", re.sub(r"`[^`]*`", "", item), re.IGNORECASE):
+                found.append(f"the scan `{scan.command}` says `fails when`, but no pattern in backticks follows it, "
+                             f"so only its exit code counts. Where its output counts too, write fails when "
+                             f"`<pattern>`")
+            problem = pattern_problem(scan)
+            if problem:
+                found.append(f"the scan `{scan.command}` cannot run: {problem}")
+        return found
+
     def area_of(self, rel: str, slug: Optional[str] = None) -> Optional[str]:
         """The area a project-relative path lies in, or None."""
         rel = to_posix(rel).strip("/")
@@ -217,22 +235,38 @@ def _patterns(value: str) -> List[PathPattern]:
     return [PathPattern.compile(tok) for tok in re.findall(r"`([^`]+)`", value or "") if tok.strip()]
 
 
-def _scans(text: str) -> List[Scan]:
-    """List items of the `## Scans` section: a command in backticks, then optionally
-    `fails when` and a pattern in backticks."""
-    scans: List[Scan] = []
+def _scan_items(text: str) -> List[str]:
+    """The list items of the `## Scans` section that start with a command in backticks, each with
+    its wrapped continuation lines."""
+    items: List[str] = []
+    in_item = False
     for line in _section(text, "Scans").splitlines():
-        if not re.match(r"^\s*[-*+]\s+`", line):
-            continue  # a scan is a list item that starts with its command in backticks
-        ticks = re.findall(r"`([^`]+)`", line)
-        if not ticks:
-            continue
-        fails = None
-        m = re.search(r"fails\s+when\s+`([^`]+)`", line, re.IGNORECASE)
-        if m:
-            fails = m.group(1)
-        scans.append(Scan(command=ticks[0].strip(), fails_when=fails))
-    return scans
+        if not line.strip() or re.match(r"^\s*([-*+]\s|#)", line) or not line.startswith((" ", "\t")):
+            in_item = bool(re.match(r"^\s*[-*+]\s+`", line))
+            if in_item:
+                items.append(line.strip())
+        elif in_item:
+            items[-1] += " " + line.strip()
+    return [item for item in items if re.search(r"`[^`]+`", item)]
+
+
+def _scan(item: str) -> Scan:
+    """A command in backticks, then optionally `fails when` and a pattern in backticks."""
+    m = re.search(r"fails\s+when\s+`([^`]+)`", item, re.IGNORECASE)
+    return Scan(command=re.findall(r"`([^`]+)`", item)[0].strip(), fails_when=m.group(1) if m else None)
+
+
+def _scans(text: str) -> List[Scan]:
+    return [_scan(item) for item in _scan_items(text)]
+
+
+def pattern_problem(scan: Scan) -> Optional[str]:
+    try:
+        re.compile(scan.fails_when or "")
+    except (re.error, OverflowError) as exc:  # OverflowError: a repetition such as {99999999999}
+        return (f"its `fails when` pattern `{scan.fails_when}` is not a valid regular expression ({exc}). Correct "
+                f"it in the project file's Scans section")
+    return None
 
 
 _GATES_LABEL = re.compile(r"^(?P<indent>\s*)(?:[-*+]\s+)?\*\*Gates:?\*\*")
