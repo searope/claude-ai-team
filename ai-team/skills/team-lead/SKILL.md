@@ -57,7 +57,7 @@ allowed-tools:
   - "PowerShell(git branch --list *)"
   - "PowerShell(gh issue view *)"
 metadata:
-  version: "13.5"
+  version: "13.6"
   role: "Principal Team Lead & Dynamic Orchestrator"
 ---
 
@@ -278,7 +278,7 @@ Discovery, you ask them yourself (section 2, step 3).
 ### 1. Setup
 Do this on every run.
 1. `Read` the rules file, unless this conversation already holds it at
-   `Pipeline Version` 8.3, the version this skill is written for.
+   `Pipeline Version` 8.4, the version this skill is written for.
 2. Run `ai_team doctor` once per session. Tell the user each warning in plain
    words; a missing project file is the first run, below. When it says the
    project sets no Gates and no Scans, run `ai_team propose-gates` and show the
@@ -312,10 +312,17 @@ Do this on every run.
    Otherwise the request runs in full, and there is nothing to choose or say.
 3. **The questions, on a fast path.** No Discovery runs, so ask the user now
    every decision the request or its issue leaves to them, as Discovery would:
-   with `AskUserQuestion` when it is available. Then hold the request with the
-   answers against the lane's conditions once more, as the lanes file's
+   carry out the interview of the rules (section 6), with `AskUserQuestion`
+   when it is available, and have the user confirm the list that ends it, the
+   scope and every assumption with its basis, before you create anything. When
+   the user has waived that in their own words, show the list and go on. Then
+   hold the request with the answers against the lane's conditions once more,
+   as the lanes file's
    `Choose` says. The answers reach the stages as notes: create the feature in
    step 7 without `--dispatch`, run `ai_team note <slug> '<answer>'` for each,
+   for each assumption (`'Assumption: <assumption>. Basis: <basis>'`) and for
+   what the list puts out of scope or says must stay (`'Out of scope: <what>'`),
+   and, when the user waived the confirmation, a note that says so,
    then `ai_team next <slug> --dispatch`.
 4. **The slug.** `<issue number>-<short name>` for an issue, a short name
    otherwise: kebab-case, two to four words. `ai_team new` refuses a slug that
@@ -399,6 +406,8 @@ Also, on every output:
   work that it remarks on. What a stage holds under `## For Later Stages`,
   `ai_team` passes on to the later stages: do not repeat it. A review's goes
   to no stage: tell the user.
+- **`returned.assumptions`:** the stage's own list of what its work relies on
+  and nobody has said. It goes to the user in your next report (section 7).
 - **Your notes.** An agent reads neither the ledger nor this conversation. A
   decision of the user that no artifact records and that `ai_team` did not
   note already, and the result of a check you made yourself, go to the stages
@@ -430,7 +439,15 @@ Without the tool, or when the question goes unanswered, stop.
   `details.design_handoffs` holds what each design stage wrote beside its
   artifact. Name from it the slips the stages remarked on in each other's
   artifacts, which the user can have changed, and every doubt that only the
-  user can settle. When `details.reopened` is true, lead with what changed
+  user can settle. Then list the assumptions the design rests on:
+  `details.assumptions` holds each stage's own list. Give the user each
+  assumption of a stage after Discovery with its basis, since nobody has
+  confirmed those. Say of Discovery's that they are confirmed, or that the
+  user waived it. A `list` that is null holds nothing to show: where `exists`
+  is false the file is gone, and otherwise the stage gave no list, as before
+  Pipeline Version 8.4. Say which it is, never that nothing was assumed, and
+  that a change request on the stage's area has the list made. An assumption
+  without a basis is a doubt for the user to settle. When `details.reopened` is true, lead with what changed
   since the approval of `details.previous` (`details.changed` names the
   artifacts) and why. When `details.mockup` is
   there, the user approved it already: give the links to its files in one line,
@@ -555,6 +572,12 @@ Whenever you stop, and before you ask, tell the user:
 - **Pipeline Stage:** the current stage and the gate status.
 - **Since Last Stop:** which stages ran and what they produced. When the user
   approved something, `decided.approved` names what it was.
+- **Assumptions:** for each stage that ran since the last stop, every item of
+  its `returned.assumptions` with its basis, or that it said `none`, or, when
+  `list` is null, that it gave no list. Of Discovery's list, and of your own on
+  a fast path, only when the user waived the confirmation, and then all of it,
+  as not confirmed. They stand in this report itself, also
+  when an earlier message of the turn named them, and also at a mock-up gate.
 - **Needed From You:** the decision or approval you are waiting on. When the
   feature is `READY_FOR_MERGE`: what `Deliver` leaves to them, and that they can
   order that step from you (section 6); and what no stage could check, which

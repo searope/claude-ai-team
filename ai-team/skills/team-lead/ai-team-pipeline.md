@@ -1,6 +1,6 @@
 # AI Team Pipeline: Rules for Every Agent
 
-**Pipeline Version:** 8.3
+**Pipeline Version:** 8.4
 
 Feature work runs through a pipeline of stages. Each stage is the work of one
 skill, carried out by an agent that the orchestrator dispatches. The
@@ -224,6 +224,11 @@ Loading, Ideal, Overflow, Degraded and Error.
 - **UI:** <yes | no>
 ```
 
+- A `## Assumptions` section: the assumptions (§5) of the list that ended the
+  interview (§6), one item per line with its `Basis:`, or `none`. When the user
+  waived the confirmation, the first line says so. Nothing else stands there:
+  the areas that do not apply stand with the scope.
+
 - `User-Facing Text` is `yes` when the feature adds or changes any text a user
   reads. `UI` is `yes` when it adds or changes any screen or component;
   `User-Facing Text` is then `yes` as well.
@@ -416,6 +421,28 @@ area that has to change:
 - The fault is in another area's files: that area.
 - Only the user can decide or fix it: `user`.
 
+**Assumptions.** An assumption is what the work relies on and nobody has said:
+what the user wants, or how something behaves that the agent did not see.
+- It stands only on a basis that can be checked: the request or the user's
+  words, a file and the place in it, an artifact, or a rule of the project.
+  The place has to say it: a request that is silent on a point is no basis.
+  Habit, a common standard and what seems likely are no basis. What the
+  product does or shows and nobody has said is for the user to decide: in the
+  interview it is an open question, put with a recommendation.
+- Without a basis it is an open question. Where the user can be asked, ask
+  (§6). An isolated agent escalates it when another answer would change what
+  the stage writes: to the area of the artifact that leaves it open, or to
+  `user`. When no answer would, it is a remark, or a note for later stages.
+- What a file or an artifact plainly says is a fact, and a choice that is the
+  stage's own to make is a decision: how an ADR builds something, with its
+  bounds, formats and orderings, or how code or a test is written. Neither is
+  an assumption, and neither is escalated.
+- Every stage but a review lists the assumptions its work relies on under
+  `## Assumptions` in its handoff, before any notes for later stages: one item
+  per line, `- <assumption>. Basis: <where to check it>`, or `none`. On a
+  re-run it lists all that still hold. Discovery's list is in the spec
+  instead. A list repeats none that the spec already holds.
+
 **Handoff.** Every agent ends by writing its handoff file: the block below,
 followed by whatever its skill adds and, when it has notes for later stages,
 by a part headed `## For Later Stages`, which comes last. It returns the same
@@ -532,13 +559,52 @@ without Discovery, the decisions the request leaves to the user are still put
 to the user before the first stage. An isolated agent that meets one reports
 it (§5).
 
+**The interview.** The questions at the start go through every area below, on
+every lane. Each area ends in one of four ways: the user answered it, the
+request or a file states it, it rests on an assumption with a basis (§5), or it
+does not apply, with the reason in a few words.
+1. **Goal and users:** the problem, who has it, and why now.
+2. **Scope:** what is in, and what is explicitly out.
+3. **Behaviour:** the main flow, the edge cases and the limits of input.
+4. **Errors:** what can fail, and what the user of the product then sees.
+5. **Data and scale:** what is stored or sent, how much, and for how long.
+6. **Permissions and security:** who may do it, and what must not leak.
+7. **What must stay:** existing behaviour, data and interfaces that others
+   rely on.
+8. **Rollout:** settings, migration, and how it is taken back.
+9. **Success:** how the user will judge that it works.
+
+Before any work starts, the user gets one list: the scope, every assumption
+with its basis, and all nine areas by name, each with how it ended: what the
+user answered, where it is stated, which assumption it rests on, or why it
+does not apply. An area that cannot be filled in so is still open: ask before
+you show the list. Only the user knows areas 1 and 9: ask about each that the
+request or the issue does not state in words, and never read it out of what
+was asked for. What an artifact later says about the goal, the users or
+anything else the user decides is on this list or is not said. The user
+confirms it in one answer or names what is wrong; what they correct changes
+the list, and it is shown again. Only the user's own words waive that wait,
+also when they gave them in advance: the list is then shown and recorded all
+the same.
+
+A change in the trivial lane is small. Its list is the scope in a line and the
+assumptions, without the nine areas. Only what the change cannot be made
+without is asked, so areas 1 and 9 as a rule are not. When nothing is open and
+nothing assumed, the list says so and nobody waits.
+
+When Discovery runs again, for a change, a defect or a request that left the
+fast path, it goes only through the areas that this touches. The rest stays as
+the spec and the notes have it. The user gets the list with what changed
+marked, and confirms it before the spec is written.
+
 `Fast Path` and `Trivial Lane` are a project's lighter lanes. The
 orchestrator chooses the lane of each request by their conditions. A request
 that meets neither runs through all the stages.
 
 Overrides may not relax Write Isolation (§2), the rules for tools and the
 shell (§3), the handoff block (§5), the design gate of a feature that gets an
-ADR, the questions at the start (above), the rule that the
+ADR, the questions at the start, the interview and the list the user confirms
+(above), what an assumption needs (§5), the rule that the
 user chooses how a feature is stopped and confirms
 before anything is deleted, or the rule that a change takes the trivial lane
 only when the user has called it trivial or agreed to that lane.

@@ -975,6 +975,32 @@ class PipelineTests(unittest.TestCase):
         self.assertLess(len(said["remarks"]), 4200)
         self.assertTrue(said["remarks"].endswith(f"the rest is in {said['path']}]"))
 
+    def test_the_design_gate_brings_the_assumptions_of_each_design_stage(self):
+        self.run_design(text=False, approve=False)
+        listed = lambda: self.r.cli("next", SLUG)["action"]["details"]["assumptions"]  # noqa: E731
+        spec, arch = f"docs/specs/{SLUG}.md", f".ai-team/scratchpad/{SLUG}-arch-context.md"
+        # nobody listed any, which is not the same as the word `none`
+        self.assertEqual(listed(), [{"stage": "1. Discovery", "path": spec, "exists": True, "list": None},
+                                    {"stage": "4. Architecture", "path": arch, "exists": True, "list": None}])
+        self.r.write(spec, self.r.read(spec) + "\n## Assumptions\n- UTF-8. Basis: `src/app.py:3`\n  and the request\n\n"
+                                               "## Goals\n- more\n")
+        later = "## For Later Stages"
+        self.r.write(arch, self.r.read(arch).replace(later, "## Assumptions\nnone\n\n" + later))
+        self.assertEqual([entry["list"] for entry in listed()],
+                         ["- UTF-8. Basis: `src/app.py:3`\n  and the request", "none"])
+        os.remove(self.r.path(arch))
+        self.assertEqual((listed()[1]["exists"], listed()[1]["list"]), (False, None))
+
+    def test_a_stage_that_returns_brings_its_assumptions(self):
+        self.new()
+        self.r.spec(text=False)
+        spec = f"docs/specs/{SLUG}.md"
+        self.r.write(spec, self.r.read(spec) + "\n## Assumptions\n- a. Basis: `b.py`\n")
+        self.r.handoff("pm", "1. Discovery", "DONE", 0)
+        out = self.r.cli("returned", SLUG)
+        self.assertEqual(out["returned"]["assumptions"], {"stage": "1. Discovery", "path": spec, "exists": True,
+                                                          "list": "- a. Basis: `b.py`"})
+
     def test_the_design_gate_shows_which_files_the_build_may_change(self):
         self.run_design(text=False, approve=False)
         self.assertEqual(self.r.cli("next", SLUG)["action"]["details"]["may_change"], {"Source": ["src/app.py"]})
@@ -3376,6 +3402,55 @@ class TextTests(unittest.TestCase):
                 reason = guard.decide({"tool_name": tool, "tool_input": {"command": command}, "cwd": root},
                                       model.AGENT_BUILDER)
                 self.assertEqual(reason is None, allowed, command)
+
+
+    def test_every_way_to_start_work_reaches_the_interview_and_the_assumptions(self):
+        said = {name: " ".join(text.split()) for name, text in self.texts()}
+        rules = said[model.RULES_FILE_NAME]
+        self.assertIn("**Assumptions.**", rules)
+        self.assertIn("**The interview.**", rules)
+        with open(os.path.join(PluginTests.PLUGIN_ROOT, "skills", "product-manager", "SKILL.md"), encoding="utf-8") as fh:
+            discovery = " ".join(fh.read().split())
+        with open(os.path.join(os.path.dirname(SCRIPTS), "SKILL.md"), encoding="utf-8") as fh:
+            lead = " ".join(fh.read().split())
+        with open(os.path.join(os.path.dirname(SCRIPTS), "lanes.md"), encoding="utf-8") as fh:
+            lanes = " ".join(fh.read().split())
+        for name, text in (("Discovery", discovery), ("the fast path", lead)):
+            self.assertIn("interview", text, name)
+            self.assertIn("assumption", text, name)
+        self.assertIn("assumption", lanes)
+        self.assertIn("interview", lanes)
+        with open(os.path.join(os.path.dirname(SCRIPTS), "project-template.md"), encoding="utf-8") as fh:
+            self.assertIn("assumption", fh.read())      # a trivial change there never reaches the lanes
+
+    def test_a_list_of_assumptions_is_read_as_the_stages_write_it(self):
+        from aiteam import artifacts
+        read = artifacts.assumptions
+        for text in (None, "", "# Spec\n\nAssumptions are bad.", "## Assumptions\n\n## Goals\n- x"):
+            self.assertIsNone(read(text), text)
+        for title in ("## Assumptions", "### Assumptions:", "## 4. Assumptions", "**Assumptions**", "**Assumptions:**",
+                      "## Assumptions ##", "## Assumptions (confirmed by the user)", "## **Assumptions**", "__Assumptions__",
+                      "## 4) Assumptions", "## Assumptions \u2014 confirmed by the user", "- **Assumptions:**"):
+            self.assertEqual(read(f"# Spec\n\n{title}\n\n- a\n  - b\n\n## Next\n- c"), "- a\n  - b", title)
+        for line in ("**Assumptions:** none", "## Assumptions: none", "- **Assumptions:** none", "**Assumptions** \u2014 none",
+                     "## Assumptions - none", "**Assumptions:** (none)", "**Assumptions:** `none`."):
+            self.assertEqual(read(line + "\n\nTasks completed: T-1\n## Next\n- c"), "none", line)
+        self.assertEqual(read("**Assumptions:** - UTF-8. Basis: x"), "UTF-8. Basis: x")
+        self.assertEqual(read("- **Assumptions** are in the spec.\n\n## Assumptions\n- a"), "- a")
+        self.assertIsNone(read("- **Assumptions** are in the spec.\n- more"))
+        # under a heading a bold line belongs to the list, such as the one that says the user waived it
+        for text in ("**The user waived the confirmation.**\n- a", "- a\n\n**About the data:**\n- b"):
+            self.assertEqual(read(f"## Assumptions\n{text}\n\n## Next\n- c"), text)
+        self.assertEqual(read("**Assumptions**\n- a\n**Tasks completed**\n- c"), "- a")
+        for after in ("**For Later Stages**\n- c", " ## Next\n- c", "## For Later Stages\n- c"):
+            self.assertEqual(read(f"## Assumptions\n- a\n{after}"), "- a", after)
+        self.assertEqual(read("# Assumptions\n- a\n## For Later Stages\n- c"), "- a")
+        self.assertEqual(read("```\n## Assumptions\n- no\n```\n## Assumptions\n- a"), "- a")
+        self.assertEqual(read("## Assumptions\n\n## Assumptions\n- a"), "- a")
+        self.assertEqual(read("## Assumptions\n~~~\n# c\n~~~\n- a\n## Next"), "~~~\n# c\n~~~\n- a")
+        self.assertEqual(read("## Assumptions\n- **UTF-8** is used. Basis: `a.py`\n## Next"), "- **UTF-8** is used. Basis: `a.py`")
+        self.assertEqual(read("## Assumptions\n### From the code\n- a\n## Next"), "### From the code\n- a")
+        self.assertEqual(read("## Assumptions\n```\n# no heading\n```\n- a\n"), "```\n# no heading\n```\n- a")
 
 
 class CostTests(unittest.TestCase):

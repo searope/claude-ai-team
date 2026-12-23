@@ -79,6 +79,13 @@ dispatch, and no slug unless the project's rule for the lane needs one.
 - **A feature in development here.** If `ai_team status` lists an `active`
   feature in this folder, the change would land among that feature's changes. Do not make it: tell the user that it has to wait
   for that feature, or be made in another folder.
+- **Say what it rests on.** Before you change anything, hold the change
+  against the areas of the interview (rules, section 6), and ask what it cannot
+  be made without.
+  Then give the user the list: the scope in a line, and every assumption with
+  its basis (rules, section 5), or that there is none. When something was open
+  or is assumed, wait for the user to confirm it. Otherwise go on, and say in
+  your last message as well that nothing was assumed.
 - **Make it.** Tell the user that the change takes the trivial lane, why,
   and what the project's rule asks of it. Then make the change in the same
   turn, as the session and no longer as the orchestrator: the way the

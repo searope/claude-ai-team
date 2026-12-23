@@ -43,6 +43,47 @@ def topology_flags(spec_text: Optional[str]) -> Dict[str, Optional[bool]]:
     return flags
 
 
+_ASSUMED_HEADING = re.compile(r"\s{0,3}(#{1,6})\s+[\d.)\s*_]*Assumptions(?![^\W_])(.*)$", re.IGNORECASE)
+_ASSUMED_BOLD = re.compile(r"\s*(?:[-*+]\s+)?(\*\*|__)[\d.)\s]*Assumptions((?:\s*\([^)]*\))?\s*"
+                           r"(?::\s*(?:\*\*|__).*|(?:\*\*|__)\s*(?:[:\u2013\u2014-].*)?))$", re.IGNORECASE)
+_BOLD_TITLE = re.compile(r"\s{0,3}(?:\*\*|__)[^*_]+(?:\*\*|__):?\s*$")
+
+
+def assumptions(text: Optional[str]) -> Optional[str]:
+    """The list under the title `Assumptions`, as it stands there; None where there is no list, not even `none`.
+
+    The rules give it a heading. A bold title is taken for one only where no heading holds a list."""
+    rows: List[Tuple[str, bool]] = []       # each line, and whether it stands in a code block
+    fence = ""
+    for line in (text or "").splitlines():
+        mark = re.match(r"\s*(```+|~~~+)([^`]*)$", line)
+        if mark and (not fence or (mark.group(1).startswith(fence) and not mark.group(2).strip())):
+            rows.append((line, True))
+            fence = "" if fence else mark.group(1)
+        else:
+            rows.append((line, bool(fence)))
+    for title in (_ASSUMED_HEADING, _ASSUMED_BOLD):
+        for idx, (line, fenced) in enumerate(rows):
+            m = None if fenced else title.match(line)
+            if not m:
+                continue
+            level = len(m.group(1)) if title is _ASSUMED_HEADING else 6
+            said = m.group(2).strip("#*_ :\u2013\u2014-\t")      # what stands on the title's own line
+            if _NO_NOTES.fullmatch(said) and said:
+                return "none"
+            body = [said] if re.search(r"\bBasis\b", said) else []
+            for after, inside in rows[idx + 1:]:
+                heading = None if inside else re.match(r"\s{0,3}(#{1,6})\s", after)
+                if heading and len(heading.group(1)) <= level or not inside and (
+                        _LATER_TITLE.match(after) or title is _ASSUMED_BOLD and _BOLD_TITLE.match(after)):
+                    break
+                body.append(after)
+            found = "\n".join(body).strip("\n").rstrip()
+            if found:
+                return found
+    return None
+
+
 def infra_impact(adr_text: Optional[str]) -> Optional[bool]:
     if not adr_text:
         return None

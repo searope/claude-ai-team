@@ -8,7 +8,9 @@ Feature work in this project runs through the AI team pipeline.
   for such work outside the pipeline.
 - A change the user calls trivial (typo, comment, formatting, one-line fix,
   config value), and any request where the user says to skip the pipeline, is
-  done directly.
+  done directly. First list its scope and every assumption with its basis (a
+  file, a rule, the user's words); ask about what has no basis, and wait for
+  the answer when anything is assumed or open.
 - Questions, code reading, exploration and reviews that change no files are
   not gated.
 

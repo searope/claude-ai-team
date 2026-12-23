@@ -536,6 +536,13 @@ def _remarks(h: artifacts.Handoff, limit: int) -> str:
     return f"{h.remarks[:limit]}\n[cut here, the rest is in {h.path}]"
 
 
+def _assumed(ctx: Ctx, number: int) -> Dict[str, Any]:
+    """The assumptions a stage listed. Discovery's stand in the spec, any other stage's in its handoff."""
+    h = ctx.handoff(number)
+    path, text = (ctx.rel("Spec"), ctx.text("Spec")) if number == 1 else (h.path, h.text)
+    return {"stage": model.stage(number).label, "path": path, "exists": bool(text), "list": artifacts.assumptions(text)}
+
+
 def _design_summary(ctx: Ctx) -> Dict[str, Any]:
     arts = []
     for name in ("Spec", "Copy file", "Copy audit", "UI spec", "ADR"):
@@ -550,7 +557,9 @@ def _design_summary(ctx: Ctx) -> Dict[str, Any]:
     # What the guard will let the build stages change: the user sees here what the ADR's lists failed to name.
     may_change = {which: [f for f in ctx.radius_files(which) if not _is_wide(ctx.root, f)]
                   for which in ("Source", "Infra") if _rec(ctx, model.AREA_OWNER[which])["status"] != "SKIPPED"}
-    return {"artifacts": arts, "design_handoffs": handoffs, "may_change": may_change}
+    assumed = [_assumed(ctx, st.number) for st in model.STAGES
+               if st.design and _rec(ctx, st.number)["status"] != "SKIPPED"]
+    return {"artifacts": arts, "design_handoffs": handoffs, "assumptions": assumed, "may_change": may_change}
 
 
 def _design_fps(ctx: Ctx) -> Dict[str, Optional[str]]:
@@ -1166,6 +1175,8 @@ def returned(ctx: Ctx, number: Optional[int] = None, do_dispatch: bool = False,
                          "blocked_on": h.blocked_on_raw, "reason": h.reason}
     if h.remarks:
         result["remarks"] = _remarks(h, 6000)
+    if not model.stage(number).review:      # the user sees each list when its stage returns, not only at a gate
+        result["assumptions"] = _assumed(ctx, number)
     out = next_action(ctx, do_dispatch, direction)
     out["returned"] = result
     return out
