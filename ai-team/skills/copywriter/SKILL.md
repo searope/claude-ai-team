@@ -9,11 +9,11 @@ user-invocable: false
 context: fork
 agent: ai-team:ai-team-author
 background: false
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: low
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "6.5"
+  version: "6.6"
   role: "Principal Copywriter & Content Strategist"
 ---
 

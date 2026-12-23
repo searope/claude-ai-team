@@ -6,7 +6,7 @@ description: >-
   from the pipeline, not on its own.
 argument-hint: "<dispatch>"
 user-invocable: false
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 allowed-tools:
   - Read
@@ -18,7 +18,7 @@ allowed-tools:
   - "Edit(.ai-team/scratchpad/**)"
   - "Write(.ai-team/scratchpad/**)"
 metadata:
-  version: "8.6"
+  version: "8.7"
   role: "Principal Product Manager"
 ---
 
