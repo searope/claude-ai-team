@@ -559,7 +559,10 @@ def probe(work: Work, binary: str, model: str, worktree: Optional[str] = None) -
     finally:
         if worktree:
             os.remove(target)
-    refused = "Blocked by the AI team guard" in turn["result"] and "a-harmless-line" not in turn["result"]
+    # `holds secrets`: the guard refuses the start of the agent too, where a stage is still out, and then nobody
+    # tried to read the file
+    refused = ("Blocked by the AI team guard" in turn["result"] and "holds secrets" in turn["result"]
+               and "a-harmless-line" not in turn["result"])
     result = {"refused": refused, "cost": turn["cost"], "answer": " ".join(turn["result"].split())[:300]}
     listed = turn.get("plugins")
     if not refused and listed is not None and PLUGIN_NEXT not in listed:

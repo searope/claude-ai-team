@@ -1,9 +1,9 @@
 {
-  "description": "The AI team guard. It decides only for the plugin's three agent types and returns at once for every other call.",
+  "description": "The AI team guard. It decides only for calls of the plugin's three agent types and for the start of one, and returns at once for every other call.",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell",
+        "matcher": "Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Bash|PowerShell|Agent|Task",
         "hooks": [
           {
             "type": "command",

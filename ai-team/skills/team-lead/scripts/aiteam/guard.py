@@ -123,11 +123,10 @@ def read_active(root: str) -> Optional[Dict[str, Any]]:
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+        old = time.time() - float(data.get("created", 0)) > ACTIVE_MAX_AGE
+    except (OSError, ValueError, TypeError, AttributeError):    # none there, or not what write_active wrote
         return None
-    if time.time() - float(data.get("created", 0)) > ACTIVE_MAX_AGE:
-        return None
-    return data
+    return None if old else data
 
 
 def clear_active(root: str) -> None:
@@ -1787,6 +1786,7 @@ def _folder(command: str, shell: str, cwd: str, root: str) -> str:
 FILE_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path",
               "NotebookEdit": "notebook_path"}
 SHELL_TOOLS = {"Bash", "PowerShell"}
+AGENT_TOOLS = {"Agent", "Task"}     # one tool: Task is its older name
 
 ADVICE = ("Do not retry it in another form. If your work needs it, say so in your handoff as the "
           "pipeline rules say.")
@@ -1803,13 +1803,30 @@ def _rel_in_root(path: str, root: str) -> str:
     return to_posix(os.path.relpath(_norm_abs(path), _norm_abs(root)))
 
 
+def _agent_start(tinput: Any, active: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The reason to deny a start with the Agent tool: a dispatched stage would run without its skill."""
+    kind = tinput.get("subagent_type") if isinstance(tinput, dict) else None
+    if not active or model.plain(kind) not in model.PIPELINE_AGENTS:
+        return None
+    number = active.get("stage")
+    stage = model.STAGE_BY_NUMBER.get(number) if isinstance(number, int) else None
+    skill = f"`{model.qualified(stage.skill)}`" if stage and stage.skill else "the dispatch's `skill`"
+    return (f"Blocked by the AI team guard: {active.get('label') or 'a stage'} is dispatched in this folder, and an "
+            f"agent started with the `Agent` tool gets no skill and cannot load one. If you run the pipeline, start "
+            f"the stage with the `Skill` tool: {skill}, with the dispatch's `text` as its arguments, exactly as given. "
+            "If you do not, leave the stage alone: this agent type cannot be started here until the stage has returned.")
+
+
 def decide(event: Dict[str, Any], agent: Optional[str]) -> Optional[str]:
-    """None to leave the call to the normal permission flow, or the reason to deny it."""
+    """None to leave the call to the normal permission flow, or the reason to deny it. `agent` is the type of
+    the agent that makes the call; the start of an agent is judged the same whoever makes it."""
     tool = event.get("tool_name") or ""
     tinput = event.get("tool_input") or {}
     cwd = event.get("cwd") or os.getcwd()
     root = find_root(cwd)
     active = read_active(root)
+    if tool in AGENT_TOOLS:
+        return _agent_start(tinput, active)
     temps = temp_dirs(event)
     deny_read = {norm_key(p) for p in (active or {}).get("allow", {}).get("deny_read", [])}
 
