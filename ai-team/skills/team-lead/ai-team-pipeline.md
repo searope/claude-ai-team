@@ -1,6 +1,6 @@
 # AI Team Pipeline: Rules for Every Agent
 
-**Pipeline Version:** 8.1
+**Pipeline Version:** 8.2
 
 Feature work runs through a pipeline of stages. Each stage is the work of one
 skill, carried out by an agent that the orchestrator dispatches. The
@@ -108,17 +108,27 @@ What a feature does is `Spec`. Its wording is `Copy`. Its look and layout are
 - A guard holds these limits while a stage runs, and it is strict by default.
   The file tools write only the files of the stage's area, its handoff and the
   agent's scratch folder; a shell command writes nowhere else, by whatever
-  means, and deletes in the project only what its own run generated (§3).
-  `git` and `gh` run only in their read-only forms, plainly spelled, with no
-  alias, variable or `-c` option; no file that holds secrets is read,
-  printed, copied, sourced or searched, and no agent reads the orchestrator's
-  state; `eval`, a shell fed from a pipe, a command whose name a variable
-  holds, inline code that runs a command or writes a file, a link or a
-  junction, and in-place editors do not run. A call the guard blocks is not
-  retried in another form, beyond the plain spelling its message asks for:
-  the agent reports what its work needed, and escalates where the work cannot
-  be done without it (§5). The guard reads commands as text and can miss a
-  form; the check below is what holds.
+  means. It deletes in the project, or moves out of it, only files of the
+  stage's area and what its own run generated (§3): one by one where their
+  folder also holds a tracked or git-ignored file, or a git repository of its
+  own. It names in full each project file it writes or deletes. `git` and `gh`
+  run only in their read-only forms, plainly spelled, with no alias, variable
+  or `-c` option; no file that holds secrets is read, printed, copied, sourced
+  or searched, also not by a Grep `glob` that matches one, such as `*` or
+  `*.json`, and no agent reads the orchestrator's state; `eval`, a shell that
+  takes its script from a pipe, a heredoc or a here-string, a command whose
+  name a variable holds, inline code that runs a command, writes a file or
+  comes from the network, however it reaches the interpreter, a link or a
+  junction, and in-place editors do not run. A call that is denied or blocked
+  is retried only in a form the guard's message asks for. When it held a
+  command that these rules, the skill or the project file spell out, in another
+  form or together with others, that command may run once as it stands there,
+  on its own; never after a refusal by the user, which stands. What stays
+  blocked, the agent reports with the first words of the refusal: only one with
+  `Blocked by the AI team guard` in it is the guard's, any other comes from
+  Claude Code's permissions or from the user. It escalates where the work
+  cannot be done without it (§5). The guard reads commands as text and can miss
+  a form; the check below is what holds.
 - When an isolated stage that has file-writing tools returns, the
   orchestrator compares every file the stage could have changed with how it
   was before the stage ran, the working files under `.ai-team/` and
@@ -281,9 +291,13 @@ Loading, Ideal, Overflow, Degraded and Error.
 - Each of the two is a heading or a bold label with that exact name, followed
   by a list: one item per file, starting with the file's path in backticks,
   relative to the project root, then any limit, as in
-  ``- `src/Settings/SaveButton.cs` — only `OnSave` ``. A list with nothing to
-  change holds the one item `none`. The guard reads these lists to know what
-  the build stages may write: a path written any other way is not on them.
+  ``- `src/Settings/SaveButton.cs` — only `OnSave` ``. An item may wrap onto
+  lines indented deeper than its bullet; any other text ends the list. A list
+  with nothing to change holds the one item `none`. The guard reads these lists
+  to know what the build stages may write: a path written any other way is not
+  on them, and a folder or a pattern such as `src/*.py` opens no file. Files
+  and folders that stay as they are go under an item such as `- Unchanged:`,
+  indented deeper than it: the guard leaves those out.
 - `Infra Impact: yes` or `Infra Impact: no` on one line, followed by what
   changes. It is `yes` when the feature needs any change in `Infra`, such as
   CI, containers, environment variables or database migrations.

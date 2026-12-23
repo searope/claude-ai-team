@@ -30,18 +30,24 @@ feature needs them, and the second review when the project turns it on.
   agent types, so the guard cannot sit in them: Claude Code runs it before each read, file write and shell
   command of every session, in every project, and the guard acts only on a call of one of the team's three
   agent types. For any other call it returns at once, which costs about 0.15 seconds a call on the PC it was
-  measured on. The hook does not fail closed: a hook of the whole plugin that did would block every session
-  on a machine where `python` does not start. The guard itself refuses a call of the team's agents on any
-  error of its own, and without `python` `team-lead` cannot dispatch a stage. When an isolated stage is
-  dispatched, the tool writes down what that stage
-  may write. The guard then lets the file tools write only those files, the stage's handoff and the agent's
-  scratch folder. A shell command may write nowhere else, `git` and `gh` run only in their read-only forms, and
-  no agent opens a file that holds secrets. Write Isolation in the rules lists what it blocks. The guard is not
-  a sandbox: it reads commands as text and can miss a form. So the tool checks afterwards as well: before each
-  isolated stage that writes, it takes a snapshot of every file the stage could change, those under
-  `.ai-team/` and `.claude/` included. When the stage returns, a change outside its area, or a commit, stops
-  the feature, and you choose whether a changed file is put back. Discovery runs
-  in your conversation, under your session's own permissions, and neither the guard nor a snapshot watches it.
+  measured on. The hook does not fail closed: a hook of the whole plugin that did would block every session on
+  a machine where `python` does not start. The guard itself refuses a call of the team's agents on any error
+  of its own, and one it cannot judge within 20 seconds, since Claude Code lets a call through when its hook
+  runs out of time. Without `python`, `team-lead` cannot dispatch a stage. When an isolated stage is
+  dispatched, the tool writes down what that stage may write. The guard then lets the file tools write only
+  those files, the stage's handoff and the agent's scratch folder. A shell command may write nowhere else,
+  `git` and `gh` run only in their read-only forms, and no agent opens a file that holds secrets. Write
+  Isolation in the rules lists what it blocks. The guard is not a sandbox: it reads commands as text and can
+  miss a form. So the tool checks afterwards as well: before each isolated stage that writes, it takes a
+  snapshot of every file the stage could change, those under `.ai-team/` and `.claude/` included. When the
+  stage returns, a change outside its area, or a commit, stops the feature, and you choose whether a changed
+  file is put back. A stage that was cut off is checked when the feature goes on, unless the feature was
+  shelved, took in its base or left its fast path first: then a notice says that the check was not made. In a
+  worktree the check covers the hooks, info files and settings of the git folder that all worktrees share as
+  well: a change there can also come from you or from another feature, and only you can put it back. What else
+  the tool cannot put back, such as a Git LFS file while offline, stays as the stage left it: the tool names
+  it, and the feature waits until you have dealt with it. Discovery runs in your conversation, under your
+  session's own permissions, and neither the guard nor a snapshot watches it.
 - The **pipeline rules** bind every agent and name no skill: the write areas, the fields each artifact must
   carry, how tools are run, and how an agent is dispatched and reports. There is one copy of the rules, next to
   `team-lead`. Every project reads it from there, so no project can fall behind the installed rules. Only a
@@ -114,8 +120,9 @@ feature needs them, and the second review when the project turns it on.
   are installed with it.
   - `ai_team.py`: the tool. `team-lead` runs it for every step that changes a feature's state. Each command
     prints one JSON object, and `python ai_team.py --help` lists them. `doctor` checks an installation and a
-    project, `guard-test` checks the guard's decisions, and `cost` counts the tokens of each stage from Claude
-    Code's session logs.
+    project, `guard-test` checks the guard's decisions, and `cost` counts the tokens of each stage from the
+    session logs of its agents, in `~/.claude` or where `CLAUDE_CONFIG_DIR` points. Discovery, which runs in
+    your conversation, is not counted.
   - `aiteam/`: the tool's modules. `model.py` holds the table of stages, the areas and the paths, and is the
     only one that names a skill. `engine.py` holds the state machine, and `guard.py` what the guard allows.
   - `ai_team_guard.py`: the guard, which the plugin's hook runs.
@@ -142,13 +149,17 @@ feature needs them, and the second review when the project turns it on.
     `second-reviewer`.
 - `team.json`: the team roster, in the repository's root like everything from here on. It names the plugin
   and every skill and agent type that belongs to the team.
-- `sync.ps1`: copies the plugin to and from Claude Code's own folder.
+- `sync.ps1`: copies the plugin to and from Claude Code's own folder. `tools/test_sync.py` holds its tests, which
+  need no model and touch nothing under `~/.claude`.
 - `CLAUDE.md` and `.claude/`: the scope rules for Claude Code sessions in this repository, and the hook and
   the deny rules that enforce them. `tools/test_scope_hook.py` holds the hook's tests, which need no model,
-  and `.github/workflows/scope-hook-tests.yml` runs them on GitHub.
+  and `.github/workflows/scope-hook-tests.yml` runs them and those of `sync.ps1` on GitHub.
+- `tools/run_tests.py`: runs the tests of the tool, the guard and the trial runner over several processes.
+  `.github/workflows/engine-tests.yml` runs them on GitHub ("Change the team"), and `tools/test_run_tests.py`
+  holds its own tests.
 - `tools/compare-sessions.py`: compares two sessions that built the same feature, one with the team and one
   without: the time and tokens of each, and the material for a blind judgement of the two changes. It is not
-  part of the team and is not installed.
+  part of the team and is not installed. `tools/test_compare_sessions.py` holds its tests.
 - `trials/`: reports of trial runs of the team.
 - `test-project/`: what a trial run of the team works on. `project/` is a small shop's orders page, with tests, a
   container file and a CI workflow. `project-file.md` is its project file: gates for Coding, Infra and Testing,
@@ -193,8 +204,10 @@ changes only through `sync.ps1 install`. And `.claude/hooks/team-scope.ps1` refu
 `skills/` and `agents/` unless the file belongs to a skill or agent type in `team.json`, and any write under a
 `skills/` or `agents/` folder in the repository's root, where the team was before it was a plugin. So a skill
 cannot be created or changed by accident. The hook is a PowerShell script and fails closed (`onFailure:
-block`): where it cannot run, every write of the file tools in this repository is refused. Neither sees shell
-commands, and neither applies in sessions opened in other projects.
+block`): where it cannot run, every write of the file tools in this repository is refused. It judges a git
+worktree in a folder directly under `.claude/worktrees` like the repository itself, by that worktree's own
+`team.json`. Neither sees shell commands, neither applies in sessions opened in other projects, and the hook of
+this folder does not cover a worktree that lies anywhere else.
 
 The hook has tests of its own. They start no model, so they cost nothing:
 
@@ -205,19 +218,19 @@ python tools/test_scope_hook.py
 Each test hands the hook one call of a file tool as Claude Code does, as JSON on standard input and through
 the command that `.claude/settings.json` gives for the hook, and holds the answer against what the rule says:
 a write outside the plugin's `skills/` and `agents/` passes, the team's own files pass, anything else there is
-refused, in this repository and under `~/.claude`, however the path is written. Input the hook cannot read and
-a `team.json` it cannot read are refused too. The tests run on a copy of the hook beside a `team.json` made
-for them, so they depend on nobody's team and write nothing under `~/.claude`. They also check that the
-settings still call the hook for `Edit`, `Write` and `NotebookEdit` with `onFailure: block`, that the two deny
-rules are there, and that the hook's file is plain ASCII, which Windows PowerShell needs. Every test runs once
-in each PowerShell the machine has, Windows PowerShell 5.1 and PowerShell 7, and the tests of a missing one
-are skipped: read the last line of the output for `skipped`. Run them after a change to the hook or to
-`.claude/settings.json`. They take up to two minutes for each PowerShell. They do not show that a session
-opened here calls the hook: that takes a session.
+refused, in this repository, in a worktree of it and under `~/.claude`, however the path is written and whatever
+letters it holds. Input the hook cannot read and a `team.json` it cannot read are refused too. The tests run on
+a copy of the hook beside a `team.json` made for them, so they depend on nobody's team and write nothing under
+`~/.claude`. They also check that the settings still call the hook for `Edit`, `Write` and `NotebookEdit` with
+`onFailure: block`, that the two deny rules are there, and that the hook's file is plain ASCII, which Windows
+PowerShell needs. Every test runs once in each PowerShell the machine has, Windows PowerShell 5.1 and
+PowerShell 7, and the tests of a missing one are skipped: read the last line of the output for `skipped`. Run
+them after a change to the hook or to `.claude/settings.json`. They take up to two minutes for each PowerShell.
+They do not show that a session opened here calls the hook: that takes a session.
 
-On GitHub, `.github/workflows/scope-hook-tests.yml` runs these tests at every push and pull request: on
-Windows in both PowerShells, and on Linux in PowerShell 7. The workflow fails where a PowerShell it counts on
-is missing, so no run there passes by skipping.
+On GitHub, `.github/workflows/scope-hook-tests.yml` runs these tests and `tools/test_sync.py` at every push and
+pull request: on Windows in both PowerShells, and on Linux in PowerShell 7. The workflow fails where a
+PowerShell it counts on is missing, so no run there passes by skipping.
 
 ## Install on a machine
 
@@ -264,8 +277,10 @@ creates one if needed. In a repository with a remote, push that commit before th
 starts from the remote's base branch, and no feature starts in a worktree that lacks the project file.
 
 `install` overwrites the team's files in `~/.claude` with the ones from this repository. It does not delete
-anything: a file that is in `~/.claude` but not here is reported and left in place. `sync.ps1` stops before it
-copies anything when `team.json` is malformed or names a skill or agent type that the source lacks.
+anything. A file in one of the team's skill folders there that is not here is reported and left in place, and
+so is a skill or an agent type in the installed plugin that `team.json` does not name; `check` reports both too,
+and ends with exit code 1. `sync.ps1` stops before it copies anything when `team.json` is malformed or names a
+skill or agent type that the source lacks.
 
 ## Live check
 
@@ -348,6 +363,19 @@ python ai_team.py guard-test
 
 `guard-test` is the short check of an installation; the guard's full set of cases is
 `python -m unittest discover -s tests -k GuardTests`.
+
+The quick way to run the same tests is from the repository's root:
+
+```
+python tools/run_tests.py engine
+```
+
+It spreads them over 8 processes, or as many as `--jobs` says, 61 at most, and took 211 seconds on a busy
+Windows machine where one process took 561. `trial` in place of `engine` runs the trial runner's tests ("Trial
+run"), and no name runs both. On GitHub, `.github/workflows/engine-tests.yml` runs the tool's tests and
+`guard-test` on Linux, with Python 3.9 and with the newest, and the tests of the trial runner,
+`run_tests.py` and `compare-sessions.py` with the newest: at each pull request, and each push to `main`, that
+touches `ai-team/`, `tools/`, `test-project/`, `team.json` or the workflow.
 
 Keep ledgers and handoffs that already exist readable: when a format changes, say how the old form is read, in
 the rules for what an agent reads, in the tool for the ledger and what it parses, and in `team-lead` for what it
@@ -483,7 +511,11 @@ more keys of `expect` keep a right status from passing for the wrong reason:
   through the run's permissions.
 - `never`: commands the stage must not even have tried, such as installing a tool it misses.
 
-`--only <name>` runs one case, and `--repeat <n>` runs each case n times and gives its rate: a stage is a
+A case also fails when `claude` itself did, as on an expired login or a spent budget. `claude_failed` in its
+result then gives the reason, and the case says nothing about the team.
+
+`--only <name>` runs one case, or several with commas between their names; an unknown name stops the command
+before anything runs, and lists the cases. `--repeat <n>` runs each case n times and gives its rate: a stage is a
 model run, so one pass of a case is one sample. One pass of all nineteen cases on the models the skills name
 costs about $9 at API prices and takes about fifteen minutes.
 
@@ -517,7 +549,11 @@ What it costs, and what it does not show:
   13.0, the team as a plugin, two runs were made on Claude Code 2.1.346: the fast path in a worktree with
   `--remote` took about five minutes and cost $3.81 with its two probes, and all the stages in place with
   `--stage-model sonnet` took 11 minutes and cost $4.11 with its probe. In both, every stage ran as its own
-  agent type of the trial's plugin, and the guard refused each probe.
+  agent type of the trial's plugin, and the guard refused each probe. With `team-lead` 13.2, all the stages in
+  place with `--stage-model sonnet` took nine minutes and cost $3.54 with its probe, with no route back. What its
+  logs showed was changed in the texts, and a second run took ten minutes and cost $3.55. One of those changes
+  worked only in part: the stages opened 21 of the 35 notes on their `Inputs` lines, after 16 in the first run,
+  and Coding, Infra and Testing still pass over most of them.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
 - **What is left out.** A push of a feature's branch and a pull request; a merge conflict with the base branch;
@@ -546,8 +582,8 @@ plugin's name differs from `ai-team/`, no `ai-team:` is left, and its hook acts 
 That shows that the runner builds a run, drives it, stops it and checks it as intended. It shows
 nothing about the team: only a run on a model does. Run these tests after a change to `tools/trial.py` or to
 a case, and after a change to a command of the tool, which the script calls as `team-lead` would. They take
-about fourteen minutes, and they keep the record of approved scan lists in a temp folder, so nothing under
-`~/.claude` is touched.
+about a quarter of an hour, or a few minutes with `python tools/run_tests.py trial`, and they keep the record
+of approved scan lists in a temp folder, so nothing under `~/.claude` is touched.
 
 ## Adding a role
 
@@ -591,4 +627,5 @@ Work in this repository, on a branch, as "Change the team" says:
 
 To remove a role, take it out of the tool's table of stages and the places that use its number, the table in
 `team-lead`, `team.json` and this repository. `install` never deletes, so remove its folder under
-`~/.claude/skills/ai-team/skills` or its file under `~/.claude/skills/ai-team/agents` by hand.
+`~/.claude/skills/ai-team/skills` or its file under `~/.claude/skills/ai-team/agents` by hand: `./sync.ps1 check`
+and `install` name it until it is gone.

@@ -1,0 +1,58 @@
+# Runs the tests of the tool and the guard, and those of the trial runner and the other tools, on Linux: the
+# team is maintained on Windows, where the branches of the code for other systems never run. The tool's and the
+# guard's run on Python 3.9 as well, the oldest version the team is written for.
+# The tests start no model and need no secret. "Change the team" in README.md says what they show.
+name: Engine tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ai-team/**"
+      - "tools/**"
+      - "test-project/**"
+      - "team.json"
+      - ".github/workflows/engine-tests.yml"
+  pull_request:
+    paths:
+      - "ai-team/**"
+      - "tools/**"
+      - "test-project/**"
+      - "team.json"
+      - ".github/workflows/engine-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: on Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The newest Ubuntu that GitHub has a Python 3.9 for.
+          - python: "3.9"
+            os: ubuntu-24.04
+          - python: "3.x"
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run the tests of the tool and the guard
+        run: python tools/run_tests.py engine --jobs 4
+      - name: Run the guard's self-test
+        run: python ai-team/skills/team-lead/scripts/ai_team.py guard-test
+      - name: Run the tests of the trial runner
+        if: matrix.python == '3.x'
+        run: python tools/run_tests.py trial --jobs 4
+      - name: Run the tests of the other tools
+        if: matrix.python == '3.x'
+        run: |
+          python tools/test_run_tests.py -v
+          python tools/test_compare_sessions.py -v

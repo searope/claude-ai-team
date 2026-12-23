@@ -57,7 +57,7 @@ allowed-tools:
   - "PowerShell(git branch --list *)"
   - "PowerShell(gh issue view *)"
 metadata:
-  version: "13.1"
+  version: "13.2"
   role: "Principal Team Lead & Dynamic Orchestrator"
 ---
 
@@ -85,21 +85,28 @@ it is written, on its own, from the folder the session is in:
 python "${CLAUDE_SKILL_DIR}/scripts/ai_team.py" <command> ...
 ```
 
+Put free text, such as the words of the user or an issue, in single quotes: in
+double quotes the shell runs or replaces parts of it. A `'` inside is `'\''` in
+Bash; in PowerShell double each single quote, curly ones too, and in Windows
+PowerShell write `"` as `\"`. Start the text with a word: Git Bash turns a `/`
+at its start into a Windows path.
+
 Each command prints one JSON object. `"ok": false` means it refused or failed:
-tell the user its `error` in plain words and stop; never work around it. The
-commands you use most:
+tell the user its `error` in plain words and stop; never work around it.
+`doctor` is the exception: its `ok` is false whenever it has a warning, and
+Setup says what to do with each. The commands you use most:
 
 | Command | What it does |
 | :--- | :--- |
-| `ai_team status` | The features in this folder, which are active, and old ledgers to import |
-| `ai_team new <slug> --request "<request>" --short "<one line>" --workflow <in-place\|worktree> --start-point <hash> [--base <branch>] [--lane fast --files <a,b> --skip-stages <n,n> --lane-reason "<why>"] --dispatch` | Creates the ledger and dispatches the first stage |
+| `ai_team status` | The features in this folder, which of them are `active` or `rejected`, and ledgers that cannot be read |
+| `ai_team new <slug> --request '<request>' --short '<one line>' --workflow <in-place\|worktree> --start-point <hash> [--base <branch>] [--lane fast --files <a,b> --skip-stages <n,n> --lane-reason '<why>'] --dispatch` | Creates the ledger and dispatches the first stage |
 | `ai_team next <slug> [--dispatch]` | Evaluates the feature and says what comes next |
 | `ai_team returned <slug> --dispatch` | A stage returned: checks it, routes it, and dispatches the next stage |
-| `ai_team decide <slug> <approve\|change\|continue\|accept\|revert\|discard\|stop> [--text "<the user's words>"] [--area <area>] --dispatch` | Records the user's decision and goes on |
-| `ai_team fast-path <slug> <add-file --path <file>\|stay --direction "<answer>" [--files <a,b>]\|to-full> --dispatch` | Leaves the edge of a fast path (lanes file) |
-| `ai_team note <slug> "<line>"` | Adds a line under `## For Later Stages` in your notes file |
+| `ai_team decide <slug> <approve\|change\|continue\|accept\|revert\|discard\|stop> [--text '<their words>'] [--area '<area>'] --dispatch` | Records the user's decision and goes on |
+| `ai_team fast-path <slug> <add-file --path <file>\|stay --direction '<answer>' [--files <a,b>]\|to-full> --dispatch` | Leaves the edge of a fast path (lanes file) |
+| `ai_team note <slug> '<line>'` | Adds a line under `## For Later Stages` in your notes file |
 | `ai_team scan <slug> --dispatch` | Runs the project's scans before a review, writes the scan report, then dispatches the review |
-| `ai_team propose-gates` | Detects the project's stack and prints Gates, Scans and a Second Review line to add to its project file |
+| `ai_team propose-gates` | Detects the project's stack and prints Gates, Scans and a Second Review line for its project file |
 | `ai_team doctor` | Checks the installation and the project |
 
 The git workflow procedures name the others (`updated`, `route-conflicts`,
@@ -126,9 +133,9 @@ Arguments: $ARGUMENTS
   | The user's direction | What you run |
   | :--- | :--- |
   | `approve` | `ai_team decide <slug> approve --dispatch` |
-  | a change request, while a gate is open | `ai_team decide <slug> change --area <area> --text "<their words>" --dispatch` |
-  | `continue`, with or without an answer | `ai_team decide <slug> continue [--text "<answer>"] --dispatch` |
-  | other text while the feature is `BLOCKED` | that is the user's answer: `continue --text` |
+  | a change request, while a gate is open | `ai_team decide <slug> change --area '<area>' --text '<their words>' --dispatch` |
+  | `continue`, with or without an answer | `ai_team decide <slug> continue [--text '<answer>'] --dispatch`; when it is refused, go by the next row |
+  | other text while the feature is `BLOCKED` | the user's answer: run the option of section 4 that it chooses (`ai_team next <slug>` shows them), `continue --text` only where one offers it; ask when none fits |
   | `accept`, `revert`, `discard` | `ai_team decide <slug> accept\|revert\|discard --dispatch` |
   | `stop`, `reject`, `rollback`, `shelve` | `Stop` of the git workflow; `rollback` and `shelve` have the choice made |
   | `resume` | `Resume` of the git workflow |
@@ -270,14 +277,15 @@ Discovery, you ask them yourself (section 2, step 3).
 ### 1. Setup
 Do this on every run.
 1. `Read` the rules file, unless this conversation already holds it at
-   `Pipeline Version` 8.1, the version this skill is written for.
+   `Pipeline Version` 8.2, the version this skill is written for.
 2. Run `ai_team doctor` once per session. Tell the user each warning in plain
    words; a missing project file is the first run, below. When it says the
    project sets no Gates and no Scans, run `ai_team propose-gates` and show the
    user its blocks with what each check does, and that they paste them into
-   the project file (`where` says where). When it says that no scan runs some
-   of the project's gates, show the user the list item to add under `Scans`
-   for each command it names. You never rewrite that file yourself.
+   the project file (`where` says where, and what they replace). When it says
+   that no scan runs some of the project's gates, or that a scan's pattern is
+   missing or invalid, show the user the list item to write under `Scans` for
+   each command it names. You never rewrite that file yourself.
 3. Check git: `git rev-parse --is-inside-work-tree`, and note whether
    `git status --porcelain` is empty. If the project is not a repository, tell
    the user and run `git init`.
@@ -306,7 +314,7 @@ Do this on every run.
    with `AskUserQuestion` when it is available. Then hold the request with the
    answers against the lane's conditions once more, as the lanes file's
    `Choose` says. The answers reach the stages as notes: create the feature in
-   step 7 without `--dispatch`, run `ai_team note <slug> "<answer>"` for each,
+   step 7 without `--dispatch`, run `ai_team note <slug> '<answer>'` for each,
    then `ai_team next <slug> --dispatch`.
 4. **The slug.** `<issue number>-<short name>` for an issue, a short name
    otherwise: kebab-case, two to four words. `ai_team new` refuses a slug that
@@ -391,8 +399,8 @@ Also, on every output:
 - **Your notes.** An agent reads neither the ledger nor this conversation. A
   decision of the user that no artifact records and that `ai_team` did not
   note already, and the result of a check you made yourself, go to the stages
-  as `ai_team note <slug> "<one line>"`.
-- **`--direction "<one line>"`** on a dispatching command replaces the
+  as `ai_team note <slug> '<one line>'`.
+- **`--direction '<one line>'`** on a dispatching command replaces the
   direction `ai_team` computed. Use it only for what the stage needs and the
   computed one lacks.
 - If the `Skill` tool is unavailable, the stages cannot be dispatched: the user
@@ -412,9 +420,14 @@ Without the tool, or when the question goes unanswered, stop.
   in a few lines by the fields its contract names (rules: `Artifact
   Contracts`): the Acceptance Criteria and flags of the spec, the copy keys, the
   states and widths of the UI spec, the ADR's blast radius, invariants, tasks
-  and `Infra Impact`. Read the handoffs in `details.design_handoffs` and name
-  the slips the design stages remarked on in each other's artifacts: the user
-  can have them changed. When `details.reopened` is true, lead with what changed
+  and `Infra Impact`. `details.may_change` holds the files of the ADR's lists as
+  the tool read them, the only files of `Source` and `Infra` the build may then
+  change; Testing also writes in the project's `Tests` paths. Name them, and
+  say so when the ADR means to change a file that is not among them.
+  `details.design_handoffs` holds what each design stage wrote beside its
+  artifact. Name from it the slips the stages remarked on in each other's
+  artifacts, which the user can have changed, and every doubt that only the
+  user can settle. When `details.reopened` is true, lead with what changed
   since the approval of `details.previous` (`details.changed` names the
   artifacts) and why. When `details.mockup` is
   there, the user approved it already: give the links to its files in one line,
@@ -454,7 +467,9 @@ Without the tool, or when the question goes unanswered, stop.
   them back as they were before that stage and runs the stage again;
   `discard` puts them back and lets the stage's work stand, which fits files a
   tool left behind; `accept` keeps them. A change to `.claude/settings…` may be
-  the user's own "always allow" answer during the stage: say so.
+  the user's own "always allow" answer during the stage: say so. In a worktree,
+  one under `.git/` lies in the folder that all worktrees share: say that it may
+  come from elsewhere, and that only the user can put it back.
 - **`fast_path_edge`:** `Read` the lanes file and carry out its `Leave`.
 - **`scans_approval`:** the project file's scan commands are new to this user,
   or changed. List each one from `details.commands`, with what it checks where
@@ -529,15 +544,17 @@ and tell the user that the rule is theirs to change in the project file.
   branch gets the commits that were delivered; a pull request merge is pinned
   to the delivered commit; a local merge runs in the folder where the base
   branch is checked out, with `git -C <that folder>`, and only if that working
-  tree is clean. Then `ai_team set <slug> --history "<the step and the commit
-  it made>"`.
+  tree is clean. Then `ai_team set <slug> --history '<the step and the commit
+  it made>'`.
 
 ### 7. Report
 Whenever you stop, and before you ask, tell the user:
 - **Pipeline Stage:** the current stage and the gate status.
-- **Since Last Stop:** which stages ran and what they produced.
+- **Since Last Stop:** which stages ran and what they produced. When the user
+  approved something, `decided.approved` names what it was.
 - **Needed From You:** the decision or approval you are waiting on. When the
   feature is `READY_FOR_MERGE`: what `Deliver` leaves to them, and that they can
-  order that step from you (section 6).
+  order that step from you (section 6); and what no stage could check, which
+  the handoff of Testing lists under `Not Checked`.
 - **Notices:** anything from setup the user has not been told yet, the
   `notices` of `ai_team`, and what the handoffs flagged.

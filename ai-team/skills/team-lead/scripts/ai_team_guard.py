@@ -22,9 +22,25 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+
+# Seconds. Claude Code waits 30 for the hook (hooks/hooks.json) and then lets the call through, unchecked.
+TIME_LIMIT = 20
+_answering = threading.Lock()
+
+
+def _deny_in_time() -> None:
+    """Runs in a thread of its own: denies a call that the guard could not judge within the limit."""
+    if not _answering.acquire(blocking=False):
+        return  # the guard has decided
+    try:
+        _deny("Blocked by the AI team guard: it could not read this command in time. Run it as several shorter "
+              "commands, or report this in your handoff.")
+    except SystemExit:
+        os._exit(0)  # ends the process, and with it the thread that still reads the command
 
 
 def _deny(reason: str) -> None:
@@ -78,10 +94,14 @@ def main() -> None:
     try:
         from aiteam import guard  # noqa: E402
 
+        watch = threading.Timer(TIME_LIMIT, _deny_in_time)
+        watch.daemon = True
+        watch.start()
         reason = guard.decide(event, agent)
     except Exception as exc:  # fail closed for pipeline agents
         reason = (f"Blocked by the AI team guard: the guard failed ({type(exc).__name__}: {exc}). "
                   "Report this in your handoff.")
+    _answering.acquire()  # from here on the answer is this thread's
     if reason:
         _deny(reason)
     sys.exit(0)

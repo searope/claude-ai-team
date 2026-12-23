@@ -13,7 +13,7 @@ model: claude-opus-5-5
 effort: medium
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "7.5"
+  version: "7.6"
   role: "Principal UI/UX Designer"
 ---
 
@@ -101,7 +101,9 @@ project has a design system, use it and specify only what is new:
    Specify motion only where the design system has it, or the feature needs
    it to stay understandable.
 5. **Accessibility:** Enforce `4.5:1` contrast, keyboard focus order, and ARIA
-   landmarks. Never use color alone to convey status.
+   landmarks. Never use color alone to convey status. A ratio that no tool
+   computed is an estimate: say so, and pick a new color well clear of the
+   limit. The product's own colors stay.
 
 ### Phase 3: Completion
 Write the UI spec, carrying what the Artifact Contracts require of a UI spec.

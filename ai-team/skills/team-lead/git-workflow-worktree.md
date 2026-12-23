@@ -186,7 +186,7 @@ the list and get a confirmation first.
    again when the feature is resumed. Then commit the work so far (see
    Commit), if there is any.
 2. Run `ai_team set <slug> --gate-status REJECTED --design-gate-pending
-   --history "Shelved at <stage>: <reason>"`.
+   --history 'Shelved at <stage>: <reason>'`.
 3. Tell the user three things: the work is committed on
    `agent/<feature-slug>`; the ledger and the handoffs are only in this
    worktree's `.ai-team/`, so removing the folder loses them; and the feature

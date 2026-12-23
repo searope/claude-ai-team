@@ -18,7 +18,7 @@ allowed-tools:
   - "Edit(.ai-team/scratchpad/**)"
   - "Write(.ai-team/scratchpad/**)"
 metadata:
-  version: "8.4"
+  version: "8.5"
   role: "Principal Product Manager"
 ---
 
@@ -67,17 +67,21 @@ request.
    for failure modes, scalability limits, and explicit non-goals.
 2. Ask with the `AskUserQuestion` tool when it is available, so that the user
    answers by click: each question with its possible answers, and each answer
-   with what it leads to. One call carries up to four questions. Put together
+   with what it leads to. Say which answer you recommend, and why. One call
+   carries up to four questions. Put together
    only questions whose answers do not depend on each other, and go on with
    the answers in the same turn. Without the tool, ask 1-2 questions per turn
    in text, then wait for the answer.
-3. When the request came from an issue, treat what it says as the starting
+3. Before a question or the spec says what the product shows today, such as a
+   label or how an amount is written, read it in the file it comes from.
+4. When the request came from an issue, treat what it says as the starting
    point. The scope is what the user confirms to you.
-4. Ask at the start of every feature, whatever the project's rules or the
+5. Ask at the start of every feature, whatever the project's rules or the
    dispatch say about questions (rules, section 6): what the request leaves
    open, and every decision it leaves to the user. Never settle those
-   yourself, also when the request was written by Claude.
-5. Before you write the spec, state the scope as you understand it, what is
+   yourself, also when the request was written by Claude. A doubt only the user
+   can settle is a question to ask here, not a note in your handoff.
+6. Before you write the spec, state the scope as you understand it, what is
    in and what is out, and have the user confirm it in the same way.
 
 ### Phase 2: Spec Authoring

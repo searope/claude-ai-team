@@ -145,6 +145,7 @@ def cmd_doctor(args):
         for area in ("source", "tests", "infra"):
             if not getattr(proj, area):
                 warnings.append(f"Project Paths has no `{area.title()}` path in backticks")
+        warnings += proj.scan_problems
         unscanned = proj.unscanned_gates
         facts["gates_not_scanned"] = unscanned
         if not proj.has_gates and not proj.scans:
@@ -289,7 +290,9 @@ def main(argv=None):
     sp.add_argument("--lane-reason")
     dispatch_opts(sp)
 
-    dispatch_opts(with_slug("next", "evaluate the feature and say what comes next"))
+    dispatch_opts(with_slug("next", "evaluate the feature and say what comes next; a stage that was cut off "
+                                    "before `returned` is checked first (without --dispatch only when it wrote "
+                                    "its handoff)"))
 
     sp = with_slug("returned", "a stage returned: check it and evaluate")
     sp.add_argument("--stage", type=int)
@@ -351,7 +354,8 @@ def main(argv=None):
     sp.add_argument("--base")
 
     sp = sub.add_parser("cost", help="tokens per stage from Claude Code's transcripts")
-    sp.add_argument("--projects-dir", default=os.path.join(os.path.expanduser("~"), ".claude", "projects"))
+    claude_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    sp.add_argument("--projects-dir", default=os.path.join(claude_dir, "projects"))
     sp.add_argument("--days", type=float, default=30)
     sp.add_argument("--slug")
 
@@ -376,7 +380,8 @@ def run(args):
     if c == "guard-test":
         return cmd_guard_test(args)
     if c == "status":
-        return emit(engine.status_all(find_root(args.root)))
+        out = engine.status_all(find_root(args.root))
+        return emit(out, 0 if out["ok"] else 1)
     if c == "propose-gates":
         root = find_root(args.root)
         return emit(checks.propose(root, projmod.load(root)))
@@ -394,7 +399,7 @@ def run(args):
 
     ctx = ctx_for(args)
     if c == "next":
-        return emit(engine.next_action(ctx, args.dispatch, args.direction))
+        return emit(engine.go_on(ctx, args.dispatch, args.direction))
     if c == "returned":
         return emit(engine.returned(ctx, args.stage, args.dispatch, args.direction))
     if c == "decide":

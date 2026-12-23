@@ -3,18 +3,19 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
-from typing import List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 
 class GitError(RuntimeError):
     pass
 
 
-def _git(root: str, *args: str, check: bool = True) -> Tuple[int, bytes, bytes]:
+def _git(root: str, *args: str, check: bool = True, stdin: Optional[bytes] = None) -> Tuple[int, bytes, bytes]:
     cmd = ["git", "-c", "core.quotepath=off", "--no-pager", *args]
     try:
-        proc = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        proc = subprocess.run(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, input=stdin)
     except FileNotFoundError as exc:  # git not installed
         raise GitError("git is not installed or not on PATH") from exc
     if check and proc.returncode != 0:
@@ -95,9 +96,10 @@ def status_entries(root: str, ignored: bool = False) -> List[Tuple[str, str, Opt
     return entries
 
 
-def changed_paths(root: str, ignored: bool = False) -> List[str]:
+def changed_paths(root: str, ignored: bool = False,
+                  entries: Optional[List[Tuple[str, str, Optional[str]]]] = None) -> List[str]:
     paths: List[str] = []
-    for _, path, orig in status_entries(root, ignored):
+    for _, path, orig in status_entries(root, ignored) if entries is None else entries:
         if path.endswith("/"):
             continue  # a wholly ignored folder: its files cannot be followed one by one
         paths.append(path)
@@ -107,7 +109,8 @@ def changed_paths(root: str, ignored: bool = False) -> List[str]:
 
 
 def diff_names(root: str, start_point: str) -> List[str]:
-    return _nul_list(root, "diff", "--name-only", start_point)
+    """Paths that differ from the start point; a renamed file is its old path and its new one."""
+    return _nul_list(root, "diff", "--name-only", "--no-renames", start_point)
 
 
 def unmerged_files(root: str) -> List[str]:
@@ -115,8 +118,64 @@ def unmerged_files(root: str) -> List[str]:
 
 
 def show_file(root: str, rev: str, path: str) -> Optional[bytes]:
-    code, out, _ = _git(root, "show", f"{rev}:{path}", check=False)
+    """A file of a commit as a checkout writes it: with its line endings and smudge filters.
+
+    None when the commit has no such file, or when a required filter fails, such as Git LFS offline."""
+    code, out, _ = _git(root, "cat-file", "--filters", f"{rev}:{path}", check=False)
     return out if code == 0 else None
+
+
+def stored_file(root: str, rev: str, path: str) -> Optional[bytes]:
+    """A file of a commit as git stores it; None when the commit has no such file."""
+    code, out, _ = _git(root, "cat-file", "blob", f"{rev}:{path}", check=False)
+    return out if code == 0 else None
+
+
+def recorded_sizes(root: str) -> Dict[str, int]:
+    """The size each tracked file had on disk when git last found it unchanged."""
+    out = text(root, "ls-files", "--debug", check=False)
+    return {m[1]: int(m[2]) for m in re.finditer(r"^(.+)\n(?:  .*\n)*?  size: (\d+)", out, re.MULTILINE)}
+
+
+def file_on_disk(root: str, rev: str, path: str, size: Optional[int]) -> Optional[bytes]:
+    """A file of a commit as it lay on disk with the size git recorded; None as for `show_file`.
+
+    Under core.autocrlf that is not always what a checkout writes: a file stays as it was when it was committed,
+    with LF under `true` and with CRLF under `input`. Git compares sizes first, so with the other line endings
+    it would stay listed as modified with no diff."""
+    out = show_file(root, rev, path)
+    if out is None or size in (None, len(out)):
+        return out
+    stored = stored_file(root, rev, path) or b""
+    return next((form for form in (stored, stored.replace(b"\n", b"\r\n")) if len(form) == size), out)
+
+
+def blob_ids(root: str, paths: Iterable[str]) -> Dict[str, str]:
+    """The id each file would have in a commit, after git's line-ending conversion and clean filters.
+
+    Empty when git cannot tell, such as when a required filter fails."""
+    files = [p for p in paths if os.path.isfile(os.path.join(root, p)) and "\n" not in p and not p.startswith('"')]
+    if not files:
+        return {}
+    code, out, _ = _git(root, "hash-object", "--stdin-paths", check=False,
+                        stdin="".join(p + "\n" for p in files).encode("utf-8"))
+    return dict(zip(files, out.decode().split())) if code == 0 else {}
+
+
+def files_at(root: str, rev: str) -> Dict[str, str]:
+    """The files of a commit, each with its mode, such as `100755`."""
+    entries = (entry.partition("\t") for entry in _nul_list(root, "ls-tree", "-r", "--full-tree", rev))
+    return {path: about.split(" ")[0] for about, _, path in entries}
+
+
+def shared_git_dir(root: str) -> str:
+    """The .git folder that all worktrees of the repository share."""
+    return os.path.normpath(os.path.join(root, text(root, "rev-parse", "--git-common-dir").strip()))
+
+
+def local_config(root: str) -> List[str]:
+    """The repository's own settings, each as `name`, a newline and its value."""
+    return _nul_list(root, "config", "--local", "--list")
 
 
 def log_oneline(root: str, rev_range: str) -> List[str]:

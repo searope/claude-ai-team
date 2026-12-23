@@ -1,6 +1,7 @@
-# Runs the tests of the scope hook, tools/test_scope_hook.py, in every PowerShell the hook is written for:
-# on Windows in Windows PowerShell 5.1 and in PowerShell 7, and on Linux in PowerShell 7.
-# The tests start no model. "Scope" in README.md says what they show.
+# Runs the tests of the two PowerShell scripts, the scope hook's in tools/test_scope_hook.py and those of
+# sync.ps1 in tools/test_sync.py, in every PowerShell the scripts are written for: on Windows in Windows
+# PowerShell 5.1 and in PowerShell 7, and on Linux in PowerShell 7.
+# The tests start no model. "Scope" in README.md says what the hook's tests show.
 name: Scope hook tests
 
 on:
@@ -34,5 +35,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             powershell -NoProfile -Command '"Windows PowerShell " + $PSVersionTable.PSVersion'
           fi
-      - name: Run the tests
+      - name: Run the scope hook's tests
         run: python tools/test_scope_hook.py -v
+      - name: Run the tests of sync.ps1
+        run: python tools/test_sync.py -v

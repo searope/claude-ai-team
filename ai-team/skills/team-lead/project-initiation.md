@@ -46,7 +46,10 @@ the project speaks against it:
   made without pip, with one path file in its packages folder that holds the
   path of this folder's packages folder. It takes under a second and under a
   megabyte. A feature's new or changed dependency is installed there and
-  stays in that worktree.
+  stays in that worktree. The guard refuses a stage any command that writes
+  the path file itself, so this way needs a tracked script that makes the
+  whole environment, such as `python tools/worktree_env.py`, which the user
+  adds to the project. Without one, take one of the other two.
 - **Its own.** The project's setup command builds a full environment in each
   worktree. Use it where the project's tools make that cheap, or where
   neither of the others works. Say what it costs in time and disk.
@@ -91,8 +94,8 @@ Put the result on the `Worktree setup` line, in a few sentences that an agent
 can follow to the letter:
 - which of the three environments, and the exact way a tool is started in a
   worktree;
-- for a thin environment or one of its own, the commands that create it when
-  it is missing;
+- for a thin environment, the script that creates it when it is missing; for
+  one of its own, the commands that do;
 - what makes the worktree's code come first;
 - what a feature does when it needs a new dependency, and what a tool in a
   worktree sees of the settings file.

@@ -12,11 +12,12 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import model
-from .project import Project, Scan, read_text
+from .project import Project, Scan, pattern_problem, read_text
 
 CALL_BUDGET = 540           # one call runs scans for at most this long: 60 s under the shell tool's 600 s
 SCAN_TIMEOUT = 540          # seconds per scan, at most; less when the call's budget is nearly spent
@@ -62,27 +63,50 @@ def approve_scans(scans: List[Scan]) -> None:
 
 def _decode(raw: bytes) -> str:
     try:
-        return raw.decode("utf-8")
+        text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        return raw.decode(locale.getpreferredencoding(False) or "latin-1", "replace")
+        text = raw.decode(locale.getpreferredencoding(False) or "latin-1", "replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")  # so that `$` in a pattern matches on Windows too
 
 
 def output_path(slug: str, index: int) -> str:
     return f"{model.SCRATCH_DIR}/{slug}-scan-{index + 1}.txt"
 
 
-def _run_tree(command: str, cwd: str, timeout: float) -> Tuple[Optional[int], str]:
-    """Run a shell command and, on timeout, kill it with everything it started."""
+def _run_tree(command: str, cwd: str, timeout: float) -> Tuple[Optional[int], str, bool]:
+    """Run a shell command and, on timeout, kill it with everything it started: the exit code, the
+    output, and whether that is all of it.
+
+    A process the command left running holds the pipe open, so the wait is for the command, not for
+    the end of its output. A pipe and not a file: on Linux a tool that writes to /dev/stdout would
+    empty the file.
+    """
     kwargs: Dict[str, Any] = {}
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kwargs["start_new_session"] = True
-    proc = subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            **kwargs)
+    proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, bufsize=0, **kwargs)
+    chunks: List[bytes] = []
+
+    def read() -> None:
+        with proc.stdout as pipe:  # type: ignore[union-attr]
+            for chunk in iter(lambda: pipe.read(1 << 16), b""):
+                chunks.append(chunk)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    code = _wait(proc, timeout)
+    reader.join(5)  # what is still in the pipe; it ends at once unless a process holds the pipe open
+    whole = not reader.is_alive()
+    return code, _decode(b"".join(list(chunks))), whole
+
+
+def _wait(proc: "subprocess.Popen[bytes]", timeout: float) -> Optional[int]:
+    """The exit code, or None when the time ran out and the command was killed."""
     try:
-        out, _ = proc.communicate(timeout=timeout)
-        return proc.returncode, _decode(out or b"")
+        return proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         if os.name == "nt":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
@@ -94,22 +118,27 @@ def _run_tree(command: str, cwd: str, timeout: float) -> Tuple[Optional[int], st
             except OSError:
                 proc.kill()
         try:
-            out, _ = proc.communicate(timeout=15)
+            proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
-            out = b""
-        return None, _decode(out or b"")
+            pass
+        return None
 
 
 def run_one(root: str, slug: str, index: int, scan: Scan, timeout: float = SCAN_TIMEOUT) -> Dict[str, Any]:
     started = time.time()
     timed_out = False
     timeout = max(30.0, min(float(timeout), SCAN_TIMEOUT))
-    code: Optional[int]
-    code, out = _run_tree(scan.command, root, timeout)
-    if code is None:
-        timed_out = True
-    matched = bool(scan.fails_when and re.search(scan.fails_when, out, re.IGNORECASE | re.MULTILINE))
-    if timed_out:
+    code: Optional[int] = None
+    out, whole = "", True
+    problem = pattern_problem(scan)
+    if not problem:
+        code, out, whole = _run_tree(scan.command, root, timeout)
+        timed_out = code is None
+    matched = bool(not problem and scan.fails_when
+                   and re.search(scan.fails_when, out, re.IGNORECASE | re.MULTILINE))
+    if problem:
+        result, why = "FAILED", f"it was not run: {problem}"
+    elif timed_out:
         result, why = "FAILED", f"timed out after {int(timeout)} s"
     elif code in (127, 9009) or (code != 0 and NOT_FOUND.search((out or "").strip().split("\n")[0][:300])):
         result, why = "COULD NOT RUN", f"exit code {code}: the tool is not installed or not on PATH"
@@ -117,8 +146,14 @@ def run_one(root: str, slug: str, index: int, scan: Scan, timeout: float = SCAN_
         result, why = "FAILED", f"exit code {code}"
     elif matched:
         result, why = "FAILED", f"output matches `{scan.fails_when}`"
+    elif scan.fails_when and not whole:
+        # the command may have been a launcher, whose tool has yet to write what it finds
+        result, why = "FAILED", (f"the command ended, but a process it started still runs and could yet write "
+                                 f"`{scan.fails_when}`: make the tool itself the scan's command, or keep it from "
+                                 f"leaving a process behind")
     else:
-        result, why = "passed", "exit code 0"
+        result, why = "passed", "exit code 0" + ("" if whole else "; a process it started still runs, and what "
+                                                                  "that writes from now on is not in the output")
     path = os.path.join(root, *output_path(slug, index).split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as fh:
@@ -175,6 +210,11 @@ def _have(tool: str) -> bool:
     return shutil.which(tool) is not None
 
 
+def _quoted(path: str) -> str:
+    """A path as cmd.exe and sh both take it in a command."""
+    return path if re.fullmatch(r"[\w./-]+", path) else f'"{path}"'
+
+
 def _pyproject_has(root: str, needle: str) -> bool:
     text = read_text(os.path.join(root, "pyproject.toml")) or ""
     return needle in text
@@ -194,6 +234,7 @@ def propose(root: str, project: Project) -> Dict[str, Any]:
 
     source_paths = [p.token.strip("/") for p in project.source] or ["src"]
     source_paths = [p for p in source_paths if os.path.isdir(os.path.join(root, p))] or ["."]
+    sources = " ".join(_quoted(p) for p in source_paths)
 
     # Python first: the most common stack here
     if names & {"pyproject.toml", "setup.py", "setup.cfg", "Pipfile"} or any(
@@ -217,9 +258,9 @@ def propose(root: str, project: Project) -> Dict[str, Any]:
         if "mypy.ini" in names or _pyproject_has(root, "[tool.mypy"):
             gates["5. Coding"].insert(0, f"{run}mypy .")
         reqs = sorted(f for f in files if re.match(r"^requirements[^/]*\.txt$", f))
-        audit = f"{tool_run}pip-audit " + (f"-r {reqs[0]}" if reqs else ".")
+        audit = f"{tool_run}pip-audit " + (f"-r {_quoted(reqs[0])}" if reqs else ".")
         scan(audit.strip(), "uvx" if tool_run == "uvx " else "pip-audit", link="https://github.com/pypa/pip-audit")
-        scan(f"{tool_run}bandit -r {' '.join(source_paths)} -ll -q".strip(), "uvx" if tool_run == "uvx " else "bandit",
+        scan(f"{tool_run}bandit -r {sources} -ll -q", "uvx" if tool_run == "uvx " else "bandit",
              link="https://github.com/PyCQA/bandit")
     if any(n.endswith((".sln", ".csproj", ".fsproj")) for n in names):
         stacks.append("dotnet")
@@ -256,10 +297,10 @@ def propose(root: str, project: Project) -> Dict[str, Any]:
     secret_paths = source_paths + [p.token.strip("/") for p in project.tests
                                    if os.path.isdir(os.path.join(root, p.token.strip("/")))]
     for path in dict.fromkeys(secret_paths):
-        scan(f"gitleaks dir {path} --redact --no-banner", "gitleaks", link="https://github.com/gitleaks/gitleaks")
+        scan(f"gitleaks dir {_quoted(path)} --redact --no-banner", "gitleaks",
+             link="https://github.com/gitleaks/gitleaks")
     if _have("semgrep"):
-        scan(f"semgrep scan --error --quiet --config auto {' '.join(source_paths)}", "semgrep",
-             link="https://semgrep.dev")
+        scan(f"semgrep scan --error --quiet --config auto {sources}", "semgrep", link="https://semgrep.dev")
     else:
         notes.append("Semgrep (https://semgrep.dev) is not installed; when it is, a scan like "
                      "`semgrep scan --error --quiet --config auto <paths>` can be added.")
@@ -281,8 +322,9 @@ def propose(root: str, project: Project) -> Dict[str, Any]:
     md = ["## Scans", "",
           "`ai_team.py` runs these once per round, before its first review, from the feature's folder, and "
           "gives the reviewers "
-          "their output. A scan fails on a non-zero exit code, or when its output matches the pattern after "
-          "`fails when`. The gates are listed here as well, so that the tool runs them and not only the stage "
+          "their output. A scan fails on a non-zero exit code, or when its output matches the regular expression "
+          "in backticks after `fails when`, in upper or lower case. The gates are listed here as well, so that the "
+          "tool runs them and not only the stage "
           "that reports them. A review's `PASS` over a scan that failed or could not run waits for the user's "
           "decision.", ""]
     for s in scans:
@@ -290,7 +332,8 @@ def propose(root: str, project: Project) -> Dict[str, Any]:
         if s["fails_when"]:
             line += f" fails when `{s['fails_when']}`"
         md.append(line)
-    md += ["", "## Second Review", "", "- **Second Review:** no", ""]
+    # the project's own answer: the block replaces the section, and must not turn a review off
+    md += ["", "## Second Review", "", f"- **Second Review:** {'yes' if project.second_review else 'no'}", ""]
     gate_lines = ["- **Gates:**"]
     for stage, cmds in gates.items():
         gate_lines.append(f"  - {stage}: " + ", ".join(f"`{c}`" for c in cmds) + " pass.")
@@ -302,5 +345,7 @@ def propose(root: str, project: Project) -> Dict[str, Any]:
     return {"ok": True, "stacks": stacks, "gates": gates, "scans": scans, "notes": notes,
             "markdown_sections": "\n".join(md),
             "markdown_gates": "\n".join(gate_lines) if gates else "",
-            "where": "Put the two sections before `## Overrides for this project`, and the Gates lines inside "
-                     "that section in place of `- None.`"}
+            "where": "Replace the file's `## Scans` and `## Second Review` sections with these two, and keep the "
+                     "list items of its own that these do not hold. Where the file has no such section, add it "
+                     "before `## Overrides for this project`. A second `## Scans` section beside the first is not "
+                     "read. The Gates lines go inside `## Overrides for this project`, in place of `- None.`"}
