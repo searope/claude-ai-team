@@ -22,7 +22,14 @@ def write_text(path: str, content: str) -> None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(content)
-    os.replace(tmp, path)
+    for wait in (0.05, 0.1, 0.2, 0.4, None):
+        try:
+            return os.replace(tmp, path)
+        except OSError as exc:  # PermissionError: on Windows, while another program has the file open
+            if wait is None or not isinstance(exc, PermissionError):
+                os.remove(tmp)  # what stays behind would look like a change of the stage that ran
+                raise
+            time.sleep(wait)
 
 
 def write_view(path: str, content: str) -> bool:

@@ -13,7 +13,7 @@ model: claude-opus-5-5
 effort: medium
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "8.7"
+  version: "8.8"
   role: "Adversarial Test Engineer"
 ---
 
@@ -32,8 +32,8 @@ Arguments: $ARGUMENTS
 ---
 
 ## Inputs and Output
-- **Inputs:** the artifacts your dispatch lists, and the code under test: the
-  files in the ADR's Allowed Blast Radius.
+- **Inputs:** every file on the `Inputs` line of your dispatch, and the code
+  under test: the files in the ADR's Allowed Blast Radius.
 - **Output:** test files in the `Tests` area, and your handoff.
 
 ---

@@ -62,10 +62,10 @@ feature needs them, and the second review when the project turns it on.
   names the area it is blocked on, and the tool routes that to the stage that writes the area.
 - Agents do not talk to each other. A stage builds on **artifacts** whose required fields the rules define, and
   reports to `team-lead` in a **handoff**. No agent reads another agent's handoff unless its dispatch cites it.
-  A note for later stages has a fixed heading in the handoff, and the tool names that handoff in the dispatches
-  that follow. What only `team-lead` knows, such as a decision of yours that no artifact records, it adds to a
-  notes file that the dispatches name as well. What two roles have to agree on, such as what makes a test count,
-  is in the Artifact Contracts of the rules and in neither skill.
+  A note for later stages has a fixed heading in the handoff. What only `team-lead` knows, such as a decision of
+  yours that no artifact records, it adds to a notes file of its own. For each dispatch the tool collects both
+  into one notes file for that stage. A review's notes go to you and to no stage. What two roles have to agree on, such as what makes a test count, is in the
+  Artifact Contracts of the rules and in neither skill.
 - A **project file**, `.claude/ai-team-project.md`, is all a project holds: its source, test and infra paths, its
   git workflow settings, how a page is rendered for a mock-up, its scans, whether the second review runs, its
   overrides of the rules, and a few lines that say when the pipeline applies.
@@ -552,8 +552,11 @@ What it costs, and what it does not show:
   agent type of the trial's plugin, and the guard refused each probe. With `team-lead` 13.2, all the stages in
   place with `--stage-model sonnet` took nine minutes and cost $3.54 with its probe, with no route back. What its
   logs showed was changed in the texts, and a second run took ten minutes and cost $3.55. One of those changes
-  worked only in part: the stages opened 21 of the 35 notes on their `Inputs` lines, after 16 in the first run,
-  and Coding, Infra and Testing still pass over most of them.
+  worked only in part: the stages opened 21 of the 35 notes on their `Inputs` lines, after 16 in the first run.
+  With 13.3 the tool puts the notes for a stage into one file, and in a run of nine minutes and $3.46 all eight
+  agents opened theirs. The feature came through with no route back, but the run failed one of its checks:
+  `team-lead` started Copy and UI/UX with the `Agent` tool and not as skills. The tool's output names the `Skill`
+  tool since then, and no run has been made with that.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
 - **What is left out.** A push of a feature's branch and a pull request; a merge conflict with the base branch;

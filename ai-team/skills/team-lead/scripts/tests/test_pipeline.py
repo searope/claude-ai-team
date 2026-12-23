@@ -187,9 +187,11 @@ class PipelineTests(unittest.TestCase):
     def test_happy_path_to_ready(self):
         out = self.run_design(ui=True)
         text = out["dispatch"]["text"]
+        self.assertEqual((out["dispatch"]["tool"], out["dispatch"]["skill"]), ("Skill", "ai-team:software-engineer"))
         self.assertIn("Stage: 5. Coding", text)
         self.assertIn(f"docs/adr/{SLUG}-adr.md", text)
-        self.assertIn(f".ai-team/scratchpad/{SLUG}-arch-context.md", text)  # For Later Stages
+        self.assertEqual(self.inputs(out)[-1], f".ai-team/scratchpad/{SLUG}-notes-for-dev.md")
+        self.assertNotIn("-context.md", ", ".join(self.inputs(out)))  # the notes stand in one file, not in the handoffs
         self.assertEqual(json.load(open(self.r.path(".ai-team/state/active-dispatch.json")))["stage"], 5)
         self.r.write("src/app.py", "def total(xs):\n    return sum(x for x in xs)\n")
         self.r.handoff("dev", "5. Coding", "DONE", 0)
@@ -1354,7 +1356,121 @@ class PipelineTests(unittest.TestCase):
                      f"### For Later Stages\n- a note\n")
         out = self.ret()
         self.assertEqual(out["dispatch"]["label"], "7. Testing")
-        self.assertIn("dev-context.md", out["dispatch"]["text"])
+        self.assertIn("# From 5. Coding\n\n- a note\n", self.r.read(f".ai-team/scratchpad/{SLUG}-notes-for-test.md"))
+
+    # --- the notes for a stage, in one file ------------------------------------------------------
+    def inputs(self, out):
+        return out["dispatch"]["text"].split("Inputs: ")[1].split("\n")[0].split(", ")
+
+    def later(self, name, label, part):
+        time.sleep(0.01)
+        self.r.write(f".ai-team/scratchpad/{SLUG}-{name}-context.md",
+                     f"# Handoff: {label} / {SLUG}\n- **Status:** DONE\n- **Round:** 0\n- **Files Touched:** x\n\n"
+                     f"A remark.\n\n{part}")
+
+    def test_a_stage_gets_the_notes_of_all_earlier_stages_in_one_file(self):
+        self.new()
+        self.r.spec(text=False)
+        self.later("pm", "1. Discovery", "## Tasks\n- not a note\n\n"
+                                         "## For Later Stages\n- first N orders\n### Detail\n- oldest first\n")
+        out = self.ret()
+        self.assertEqual(out["dispatch"]["label"], "4. Architecture")
+        self.r.adr()
+        self.later("arch", "4. Architecture",
+                   "## For Later Stages\n- run it so:\n  ```sh\n# all of it\n  make\n  ```\n- mind the cap\n")
+        self.ret()
+        self.r.cli("note", SLUG, "the user wants it before Friday")
+        out = self.r.cli("decide", SLUG, "approve", "--dispatch")
+        rel = f".ai-team/scratchpad/{SLUG}-notes-for-dev.md"
+        self.assertEqual([p for p in self.inputs(out) if ".ai-team" in p], [rel])
+        text = self.r.read(rel)
+        self.assertTrue(text.startswith(f"# Notes for 5. Coding / {SLUG}\n"))
+        self.assertIn("# From 1. Discovery\n\n- first N orders\n### Detail\n- oldest first\n\n"
+                      "# From 4. Architecture\n\n- run it so:\n  ```sh\n# all of it\n  make\n  ```\n- mind the cap\n\n"
+                      "# From the orchestrator\n\n- the user wants it before Friday\n", text)
+        self.assertNotIn("not a note", text)
+        self.assertNotIn("A remark", text)
+
+    def test_the_notes_of_the_run_before_do_not_stay_behind(self):
+        self.new()
+        self.r.spec(text=False)
+        self.later("pm", "1. Discovery", "## For Later Stages\n- watch the totals\n")
+        out = self.ret()
+        rel = f".ai-team/scratchpad/{SLUG}-notes-for-arch.md"
+        self.assertIn(rel, self.inputs(out))
+        self.r.adr()
+        self.r.handoff("arch", "4. Architecture", "ESCALATE", 0, "Spec", "which totals?")
+        self.assertEqual(self.ret()["dispatch"]["label"], "1. Discovery")
+        self.r.spec(rev=2, text=False)
+        self.r.write(f".ai-team/scratchpad/{SLUG}-pm-context.md",
+                     f"# Handoff: 1. Discovery / {SLUG}\n- **Status:** DONE\n- **Round:** 1\n- **Files Touched:** x\n\n"
+                     f"## For Later Stages\nNone.\n")
+        out = self.ret()
+        self.assertEqual(out["dispatch"]["label"], "4. Architecture")
+        self.assertIn(rel, self.inputs(out))
+        self.assertTrue(self.r.read(rel).endswith("\n\nNone so far.\n"), self.r.read(rel))
+
+    def test_a_note_made_after_the_dispatch_reaches_the_stage(self):
+        out = self.new()  # Discovery runs in the conversation, where the orchestrator's notes are known
+        self.assertEqual(self.inputs(out), ["none"])
+        self.r.spec(text=False)
+        self.r.handoff("pm", "1. Discovery", "DONE", 0)
+        out = self.ret()  # the remarks and the next dispatch come in one output: the note can only follow it
+        rel = f".ai-team/scratchpad/{SLUG}-notes-for-arch.md"
+        self.assertEqual(self.inputs(out)[-1], rel)
+        self.assertIn("None so far.", self.r.read(rel))
+        self.r.cli("note", SLUG, "keep the old route")
+        self.assertIn("# From the orchestrator\n\n- keep the old route\n", self.r.read(rel))
+        self.assertNotIn("None so far.", self.r.read(rel))
+        self.r.adr()
+        self.r.handoff("arch", "4. Architecture", "DONE", 0)
+        self.assertEqual(self.ret()["action"]["kind"], "design_gate")  # and is no change of the stage
+
+    def test_notes_that_cannot_be_written(self):
+        self.run_design(text=False)
+        self.r.handoff("dev", "5. Coding", "DONE", 0)
+        rel = f".ai-team/scratchpad/{SLUG}-notes-for-test.md"
+        os.makedirs(self.r.path(rel + "/held"))  # stands for a file that another program holds open
+        out = self.ret()
+        self.assertEqual(out["dispatch"]["label"], "7. Testing")
+        self.assertNotIn("notes-for", ", ".join(self.inputs(out)))
+        self.assertTrue(any("notes for 7. Testing could not be collected" in n for n in out["notices"]))
+        self.assertFalse(os.path.exists(self.r.path(rel + ".tmp")))
+
+    def test_the_part_for_later_stages(self):
+        part = artifacts.for_later_part
+        head = "# Handoff: 5. Coding / x\n- **Status:** DONE\n- **Round:** 0\n\nA remark.\n\n"
+        for line in ("## For Later Stages", "## For later stages:", "#### For Later Stages", "# For Later Stages",
+                     "## **For Later Stages**", "**For Later Stages**", "**For Later Stages:**", "__For Later Stages__:",
+                     "## 3. For Later Stages", "## For Later Stages ##", "## Notes for later stages"):
+            self.assertEqual(part(f"{head}{line}\n\n- a\n"), "- a", line)
+        for text in ("- a\n\n### Architecture\n- b\n\n## For the test engineer\n- c\n\n## Stage 8 (Security)\n- d",
+                     "- a\n# all of it\n- b", "1. ```sh\n   # x\n   ```\n- b", "- ```npm test``` is slow\n- b",
+                     "**For later stages in general:** mind the cap.\n\n### Export screen\n- b",
+                     "- a\n\n## Commands\n- b"):  # rather a section too much than a note too few
+            self.assertEqual(part(f"{head}## For Later Stages\n{text}\n"), text)
+            self.assertEqual(part(f"{head}## For Later Stages\n{text}\n".replace("\n", "\r\n")), text)
+        for text, expected in {
+            "## For Later Stages (Testing, Security)\n- a": "(Testing, Security)\n- a",
+            "- **For Later Stages:** --no-cache stays\n- **Commands:** none": "--no-cache stays\n- **Commands:** none",
+            "## For Later Stages: cover src/api/**": "cover src/api/**",
+            "For Later Stages:\n- a": "For Later Stages:\n- a",
+            "For later stages, mind the cap.": "For later stages, mind the cap.",
+            "## For Later Stages\n- None.": "", "## For Later Stages: none": "", "## For Later Stages\n**N/A**": "",
+            "## For Later Stages\n- None.\n\n## Commands\n- c": "", "## For Later Stages\n": "",
+            "There is nothing for later stages.": "", "It is all in the spec, so nothing is left\nfor later stages.": "",
+        }.items():
+            self.assertEqual(part(head + text), expected, text)
+
+    def test_the_notes_go_with_the_working_files(self):
+        self.run_design(text=False)
+        rel = f".ai-team/scratchpad/{SLUG}-notes-for-dev.md"
+        self.assertTrue(os.path.exists(self.r.path(rel)))
+        self.r.write(rel, "rewritten by a stage\n")  # the tool's own file: the next dispatch writes its own again
+        self.r.handoff("dev", "5. Coding", "DONE", 0)
+        self.assertEqual(self.ret()["dispatch"]["label"], "7. Testing")
+        self.assertIn(rel, self.r.cli("purge", SLUG, "--confirm")["removed"])
+        self.assertFalse(os.path.exists(self.r.path(rel)))
 
     # --- the check of an interrupted stage, and one check per dispatch ---------------------------
     def violation_paths(self, out):
@@ -1902,8 +2018,11 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(out["dispatch"]["label"], "7. Testing")
         self.assertEqual(self.r.read("src/other.py"), "X = 2\n")
         notes = f".ai-team/scratchpad/{SLUG}-notes.md"  # where the review reads that the user kept the change
-        self.assertIn(notes, out["dispatch"]["text"])
         self.assertIn("5. Coding made outside its area: src/other.py", self.r.read(notes))
+        for_test = f".ai-team/scratchpad/{SLUG}-notes-for-test.md"
+        self.assertEqual(self.inputs(out)[-1], for_test)
+        self.assertIn("5. Coding made outside its area: src/other.py",
+                      self.r.read(for_test).split("# From the orchestrator")[1])
 
     def test_continue_does_not_settle_a_finding(self):
         self.run_design(text=False)
@@ -2190,6 +2309,9 @@ class ChecksTests(unittest.TestCase):
         out = self.r.cli("decide", SLUG, "accept", "--dispatch")
         self.assertEqual(out["dispatch"]["label"], "9. Second Review")
         self.assertIn(f".ai-team/scratchpad/{SLUG}-scans.md", out["dispatch"]["text"])
+        # the second review stays independent: nothing of the first one reaches it, not even its notes
+        self.assertNotIn("security", ", ".join(t.inputs(out)))
+        self.assertNotIn("8. Security", self.r.read(f".ai-team/scratchpad/{SLUG}-notes-for-review2.md"))
         self.assertNotIn("security-context", out["dispatch"]["text"])  # independent of the first review
         self.r.handoff("review2", "9. Second Review", "BLOCK", 0, "Source", "unvalidated input at src/app.py:2")
         out = t.ret()

@@ -13,7 +13,7 @@ model: claude-opus-5-5
 effort: low
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "6.4"
+  version: "6.5"
   role: "Principal Copywriter & Content Strategist"
 ---
 
@@ -34,9 +34,9 @@ Arguments: $ARGUMENTS
 ---
 
 ## Inputs and Output
-- **Inputs:** the artifacts your dispatch lists, and the existing
-  documentation, locale files and source text that the feature changes or
-  adds to.
+- **Inputs:** every file on the `Inputs` line of your dispatch, and the
+  existing documentation, locale files and source text that the feature
+  changes or adds to.
 - **Output:** the copy file for new text, the copy audit for rewrites of
   existing text, and your handoff.
 

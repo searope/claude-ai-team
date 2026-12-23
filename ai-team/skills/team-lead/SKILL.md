@@ -57,7 +57,7 @@ allowed-tools:
   - "PowerShell(git branch --list *)"
   - "PowerShell(gh issue view *)"
 metadata:
-  version: "13.2"
+  version: "13.3"
   role: "Principal Team Lead & Dynamic Orchestrator"
 ---
 
@@ -188,9 +188,10 @@ In the project:
 - **Working files,** under `.ai-team/`, which git ignores: the ledger
   (`state/<slug>-pipeline.json`, with a generated `.md` view), the handoffs
   (`scratchpad/<slug>-<name>-context.md`), the change record, your notes file
-  (`scratchpad/<slug>-notes.md`), the mock-up (`mockups/<slug>/`), the
-  snapshots of each stage (`snapshots/<slug>/`), and the active dispatch that
-  the guard reads (`state/active-dispatch.json`).
+  (`scratchpad/<slug>-notes.md`), the notes `ai_team` collects for each stage
+  (`scratchpad/<slug>-notes-for-<name>.md`), the mock-up (`mockups/<slug>/`),
+  the snapshots of each stage (`snapshots/<slug>/`), and the active dispatch
+  that the guard reads (`state/active-dispatch.json`).
 - **What you write yourself:** the handoff of an agent that has no
   file-writing tools, and a `.gitignore` entry that is missing; at project
   initiation, the project file and its import line. Everything else under
@@ -277,7 +278,7 @@ Discovery, you ask them yourself (section 2, step 3).
 ### 1. Setup
 Do this on every run.
 1. `Read` the rules file, unless this conversation already holds it at
-   `Pipeline Version` 8.2, the version this skill is written for.
+   `Pipeline Version` 8.3, the version this skill is written for.
 2. Run `ai_team doctor` once per session. Tell the user each warning in plain
    words; a missing project file is the first run, below. When it says the
    project sets no Gates and no Scans, run `ai_team propose-gates` and show the
@@ -360,7 +361,8 @@ Every command returns an `action`. Do what its `type` says:
   first: `action.say`, and on the first stage of a feature in a project that
   has a lighter lane, the lane and the condition that decided it. Then invoke
   `dispatch.skill` with the `Skill` tool, with `dispatch.text` as its arguments,
-  exactly as given.
+  exactly as given. A fork starts this way too: an agent started with the
+  `Agent` tool gets no skill and cannot load one.
   - **A stage that runs in this conversation** (Discovery) is a dialogue with
     the user and may take several turns. First tell the user anything from
     setup they have not heard yet. It has the request from this conversation:
@@ -394,8 +396,9 @@ Also, on every output:
 - **`returned.remarks`:** what the stage wrote after its handoff block. Tell the
   user what it flags, such as a command that was denied or blocked by the
   guard, a file it could not classify, a risk, or a slip in another stage's
-  work that it remarks on. What it holds under `## For Later Stages` reaches
-  the later stages through their `Inputs`: do not repeat it.
+  work that it remarks on. What a stage holds under `## For Later Stages`,
+  `ai_team` passes on to the later stages: do not repeat it. A review's goes
+  to no stage: tell the user.
 - **Your notes.** An agent reads neither the ledger nor this conversation. A
   decision of the user that no artifact records and that `ai_team` did not
   note already, and the result of a check you made yourself, go to the stages

@@ -892,7 +892,7 @@ def evaluate(ctx: Ctx) -> Dict[str, Any]:
 
 # --- dispatch ------------------------------------------------------------------------------------
 
-def _inputs(ctx: Ctx, number: int) -> List[str]:
+def _inputs(ctx: Ctx, number: int, notes: Optional[str]) -> List[str]:
     st = model.stage(number)
     paths: List[str] = []
     for name in st.inputs:
@@ -909,23 +909,53 @@ def _inputs(ctx: Ctx, number: int) -> List[str]:
             continue
         if ctx.exists(name):
             paths.append(ctx.rel(name))
+    return paths + ([notes] if notes else [])
+
+
+def write_stage_notes(ctx: Ctx, number: int) -> Optional[str]:
+    """Collect what the earlier stages and the orchestrator noted into one file for this stage; its path.
+
+    One file for the stage, and not the handoffs themselves: of several handoffs on `Inputs`, stages opened
+    the ones that looked like theirs and passed over the rest. An isolated stage always gets the file, so that
+    a note made between the dispatch and the start of the stage still reaches it (`add_note`).
+    """
+    st = model.stage(number)
+    rel = model.stage_notes_path(ctx.slug, number)
+    if rel is None:
+        return None
+    parts = []
     for earlier in model.STAGES:
-        if earlier.number >= number or earlier.number == model.MERGE_STAGE:
+        if earlier.number >= number or not earlier.handoff:
             continue
         if _rec(ctx, earlier.number)["status"] == "SKIPPED" or earlier.review:
             continue  # a review's handoff goes to no later stage: the second review stays independent
-        h = ctx.handoff(earlier.number)
-        if h.exists and h.has_for_later:
-            paths.append(h.path)
-    if os.path.isfile(ctx.abs(model.notes_path(ctx.slug))):
-        paths.append(model.notes_path(ctx.slug))
-    return paths
+        parts.append((earlier.label, ctx.handoff(earlier.number).for_later))
+    head = (f"# Notes for {st.label} / {ctx.slug}\n\n"
+            "What the stages before this one and the orchestrator left for the stages after them. A note changes no\n"
+            "contract: where it disagrees with an artifact, the artifact counts. A later stage may have settled\n"
+            "what an earlier one noted.\n")
+    try:
+        own = projmod.read_text(ctx.abs(model.notes_path(ctx.slug))) or ""
+        own = re.sub(r"\A\s*# .*", "", own)
+        own = re.sub(r"^##\s+For Later Stages[ \t]*$", "", own, count=1, flags=re.MULTILINE)
+        parts.append(("the orchestrator", own.strip()))
+        parts = [f"# From {who}\n\n{said}\n" for who, said in parts if said]
+        if not parts and not st.isolated:
+            if os.path.exists(ctx.abs(rel)):
+                os.remove(ctx.abs(rel))
+            return None
+        ledger.write_text(ctx.abs(rel), "\n".join([head, *(parts or ["None so far.\n"])]))
+    except OSError as exc:
+        ledger.notice(ctx.led, f"The notes for {st.label} could not be collected ({exc}). This run of the stage may "
+                               f"go without them. Close the program that holds the file open.")
+        return None
+    return rel
 
 
-def dispatch_text(ctx: Ctx, number: int, direction: str) -> str:
+def dispatch_text(ctx: Ctx, number: int, direction: str, notes: Optional[str]) -> str:
     led = ctx.led
     st = model.stage(number)
-    inputs = _inputs(ctx, number)
+    inputs = _inputs(ctx, number, notes)
     lines = [
         f"{ctx.slug} {direction}".rstrip(),
         f"Stage: {st.label}",
@@ -993,7 +1023,7 @@ def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str],
     if st.review:
         try:
             record = write_change_record(ctx)
-        except (gitio.GitError, PipelineError) as exc:
+        except (gitio.GitError, PipelineError, OSError) as exc:
             problem = f"the change record could not be written: {exc}"
             ledger.history(led, f"BLOCKED: {problem}")
             problem += (f". When the Start Point is wrong, run `ai_team set {ctx.slug} --start-point <the full hash>`; "
@@ -1004,6 +1034,7 @@ def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str],
         seen = change_fingerprint(ctx)
         led["reviewed_change_record"] = {"sha256": record["sha256"], "round": led["round"],
                                          "fingerprint": seen, "blobs": gitio.blob_ids(ctx.root, seen)}
+    notes = write_stage_notes(ctx, number)
     seq = ledger.next_seq(led)
     # kept for a run that has to be repeated, without the words that say it is one
     kept = direction[len(NO_REPORT + STILL_HOLDS):] if direction.startswith(NO_REPORT) else direction
@@ -1011,7 +1042,7 @@ def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str],
     if st.isolated:
         run["checked"] = False  # until `returned` has looked at what the stage changed
     _rec(ctx, number)["dispatches"].append(run)
-    text = dispatch_text(ctx, number, direction)
+    text = dispatch_text(ctx, number, direction, notes)
     led["directions"].pop(str(number), None)
     led["rerun"].pop(str(number), None)
     led["gate_status"] = "IN_PROGRESS"
@@ -1034,7 +1065,8 @@ def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str],
                                    f"outside its area will not be checked this time.")
     else:
         guard.clear_active(ctx.root)
-    out["dispatch"] = {"stage": number, "label": st.label, "skill": model.qualified(st.skill),
+    # `tool`: "fork" alone was read as the Agent tool, whose agent gets neither the skill nor a way to load it
+    out["dispatch"] = {"stage": number, "label": st.label, "tool": "Skill", "skill": model.qualified(st.skill),
                        "runs_in": action["runs_in"], "text": text, "say": action["say"], "snapshot": snap}
 
 
@@ -1879,6 +1911,9 @@ def set_fields(ctx: Ctx, gate_status: Optional[str] = None, design_gate_pending:
 
 def add_note(ctx: Ctx, line: str) -> Dict[str, Any]:
     rel = _note(ctx, line)
+    active = guard.read_active(ctx.root)
+    if active and active.get("slug") == ctx.slug:  # a stage that is dispatched and may not have started yet
+        write_stage_notes(ctx, int(active["stage"]))
     return _finish(ctx, {"action": {"type": "noted", "notes": rel}})
 
 
@@ -1897,6 +1932,7 @@ def stop_list(ctx: Ctx) -> Dict[str, Any]:
 def _working_files(ctx: Ctx) -> List[str]:
     rels = [model.ledger_json_path(ctx.slug), model.ledger_md_path(ctx.slug), model.notes_path(ctx.slug),
             model.change_record_path(ctx.slug), model.scan_report_path(ctx.slug)]
+    rels += model.stage_notes_paths(ctx.slug)
     rels += [checks.output_path(ctx.slug, i) for i in range(len(ctx.project.scans) + 20)]
     rels += [model.handoff_path(ctx.slug, st.number) for st in model.STAGES if st.handoff]
     found = [r for r in rels if os.path.isfile(ctx.abs(r))]

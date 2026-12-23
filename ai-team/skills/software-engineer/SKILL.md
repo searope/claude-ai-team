@@ -13,7 +13,7 @@ model: claude-opus-5-5
 effort: medium
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "8.5"
+  version: "8.6"
   role: "Surgical Software Engineer"
 ---
 
@@ -32,7 +32,7 @@ Arguments: $ARGUMENTS
 ---
 
 ## Inputs and Output
-- **Inputs:** the artifacts your dispatch lists.
+- **Inputs:** every file on the `Inputs` line of your dispatch.
 - **Output:** changes in the `Source` area, and your handoff.
 
 ---

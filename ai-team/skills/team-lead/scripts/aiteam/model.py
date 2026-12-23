@@ -7,9 +7,9 @@ its folder; `qualified` gives the name the Skill tool takes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 
-PIPELINE_VERSION = "8.2"
+PIPELINE_VERSION = "8.3"
 LEDGER_SCHEMA = 1
 
 AREAS = ("Spec", "Copy", "UI spec", "ADR", "Source", "Tests", "Infra")
@@ -169,6 +169,16 @@ def handoff_path(slug: str, number: int) -> Optional[str]:
 
 def notes_path(slug: str) -> str:
     return f"{SCRATCH_DIR}/{slug}-notes.md"
+
+
+def stage_notes_path(slug: str, number: int) -> Optional[str]:
+    """The notes for one stage, collected by the tool when it dispatches the stage."""
+    st = stage(number)
+    return f"{SCRATCH_DIR}/{slug}-notes-for-{st.handoff}.md" if st.handoff else None
+
+
+def stage_notes_paths(slug: str) -> List[str]:
+    return [stage_notes_path(slug, st.number) for st in STAGES if st.handoff]
 
 
 def change_record_path(slug: str) -> str:

@@ -13,7 +13,7 @@ model: claude-opus-5-5
 effort: high
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "6.5"
+  version: "6.6"
   role: "Principal Reviewer & AppSec Gatekeeper"
 ---
 
@@ -32,8 +32,8 @@ Arguments: $ARGUMENTS
 ---
 
 ## Inputs and Output
-- **Inputs:** the artifacts your dispatch lists, the change record among them,
-  and the changed files themselves. Read every new file on the change record's
+- **Inputs:** every file on the `Inputs` line of your dispatch, the change
+  record among them, and the changed files themselves. Read every new file on the change record's
   status list in full, because the diff does not contain it. A new file that
   holds secrets is not opened: its path is a blocker on `user`. When the
   dispatch lists a scan report, it holds what the project's scanners found:
