@@ -120,10 +120,15 @@ What a feature does is `Spec`. Its wording is `Copy`. Its look and layout are
   name a variable holds, inline code that runs a command, writes a file or
   comes from the network, however it reaches the interpreter, a link or a
   junction, and in-place editors do not run. A call that is denied or blocked
-  is retried only in a form the guard's message asks for. What stays blocked,
-  the agent reports, and it escalates where the work cannot be done without it
-  (§5). The guard reads commands as text and can miss a form; the check below
-  is what holds.
+  is retried only in a form the guard's message asks for. When it held a
+  command that these rules, the skill or the project file spell out, in another
+  form or together with others, that command may run once as it stands there,
+  on its own; never after a refusal by the user, which stands. What stays
+  blocked, the agent reports with the first words of the refusal: only one with
+  `Blocked by the AI team guard` in it is the guard's, any other comes from
+  Claude Code's permissions or from the user. It escalates where the work
+  cannot be done without it (§5). The guard reads commands as text and can miss
+  a form; the check below is what holds.
 - When an isolated stage that has file-writing tools returns, the
   orchestrator compares every file the stage could have changed with how it
   was before the stage ran, the working files under `.ai-team/` and

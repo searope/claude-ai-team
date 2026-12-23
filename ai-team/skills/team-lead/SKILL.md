@@ -421,11 +421,13 @@ Without the tool, or when the question goes unanswered, stop.
   Contracts`): the Acceptance Criteria and flags of the spec, the copy keys, the
   states and widths of the UI spec, the ADR's blast radius, invariants, tasks
   and `Infra Impact`. `details.may_change` holds the files of the ADR's lists as
-  the tool read them, the only ones the build may then change: name them, and
-  say so when the ADR means to change a file that is not among them. Read the
-  handoffs in `details.design_handoffs` and name
-  the slips the design stages remarked on in each other's artifacts: the user
-  can have them changed. When `details.reopened` is true, lead with what changed
+  the tool read them, the only files of `Source` and `Infra` the build may then
+  change; Testing also writes in the project's `Tests` paths. Name them, and
+  say so when the ADR means to change a file that is not among them.
+  `details.design_handoffs` holds what each design stage wrote beside its
+  artifact. Name from it the slips the stages remarked on in each other's
+  artifacts, which the user can have changed, and every doubt that only the
+  user can settle. When `details.reopened` is true, lead with what changed
   since the approval of `details.previous` (`details.changed` names the
   artifacts) and why. When `details.mockup` is
   there, the user approved it already: give the links to its files in one line,
@@ -548,9 +550,11 @@ and tell the user that the rule is theirs to change in the project file.
 ### 7. Report
 Whenever you stop, and before you ask, tell the user:
 - **Pipeline Stage:** the current stage and the gate status.
-- **Since Last Stop:** which stages ran and what they produced.
+- **Since Last Stop:** which stages ran and what they produced. When the user
+  approved something, `decided.approved` names what it was.
 - **Needed From You:** the decision or approval you are waiting on. When the
   feature is `READY_FOR_MERGE`: what `Deliver` leaves to them, and that they can
-  order that step from you (section 6).
+  order that step from you (section 6); and what no stage could check, which
+  the handoff of Testing lists under `Not Checked`.
 - **Notices:** anything from setup the user has not been told yet, the
   `notices` of `ai_team`, and what the handoffs flagged.

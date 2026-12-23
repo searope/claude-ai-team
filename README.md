@@ -549,7 +549,9 @@ What it costs, and what it does not show:
   13.0, the team as a plugin, two runs were made on Claude Code 2.1.346: the fast path in a worktree with
   `--remote` took about five minutes and cost $3.81 with its two probes, and all the stages in place with
   `--stage-model sonnet` took 11 minutes and cost $4.11 with its probe. In both, every stage ran as its own
-  agent type of the trial's plugin, and the guard refused each probe.
+  agent type of the trial's plugin, and the guard refused each probe. With `team-lead` 13.2, all the stages in
+  place with `--stage-model sonnet` took nine minutes and cost $3.54 with its probe, with no route back. What its
+  logs showed was changed in the texts afterwards, so no run has been made with those yet.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
 - **What is left out.** A push of a feature's branch and a pull request; a merge conflict with the base branch;

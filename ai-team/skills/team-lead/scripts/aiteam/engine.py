@@ -529,6 +529,13 @@ def _prune_defects(ctx: Ctx) -> bool:
 
 # --- gates and the next action ------------------------------------------------------------------
 
+def _remarks(h: artifacts.Handoff, limit: int) -> str:
+    """What a handoff says beside its block. A cut is named: `## For Later Stages` stands at the end."""
+    if len(h.remarks) <= limit:
+        return h.remarks
+    return f"{h.remarks[:limit]}\n[cut here, the rest is in {h.path}]"
+
+
 def _design_summary(ctx: Ctx) -> Dict[str, Any]:
     arts = []
     for name in ("Spec", "Copy file", "Copy audit", "UI spec", "ADR"):
@@ -537,8 +544,9 @@ def _design_summary(ctx: Ctx) -> Dict[str, Any]:
             continue
         if ctx.exists(name):
             arts.append({"name": name, "path": ctx.rel(name), "revision": artifacts.revision(ctx.text(name))})
-    handoffs = [model.handoff_path(ctx.slug, st.number) for st in model.STAGES
-                if st.design and _rec(ctx, st.number)["status"] != "SKIPPED" and ctx.handoff(st.number).exists]
+    handoffs = [{"path": h.path, "remarks": _remarks(h, 4000)} for h in
+                (ctx.handoff(st.number) for st in model.STAGES
+                 if st.design and _rec(ctx, st.number)["status"] != "SKIPPED") if h.exists]
     # What the guard will let the build stages change: the user sees here what the ADR's lists failed to name.
     may_change = {which: [f for f in ctx.radius_files(which) if not _is_wide(ctx.root, f)]
                   for which in ("Source", "Infra") if _rec(ctx, model.AREA_OWNER[which])["status"] != "SKIPPED"}
@@ -1125,7 +1133,7 @@ def returned(ctx: Ctx, number: Optional[int] = None, do_dispatch: bool = False,
     result["handoff"] = {"path": h.path, "exists": h.exists, "status": h.status, "round": h.round,
                          "blocked_on": h.blocked_on_raw, "reason": h.reason}
     if h.remarks:
-        result["remarks"] = h.remarks[:6000]
+        result["remarks"] = _remarks(h, 6000)
     out = next_action(ctx, do_dispatch, direction)
     out["returned"] = result
     return out
@@ -1221,6 +1229,7 @@ def decide(ctx: Ctx, decision: str, text: Optional[str] = None, area: Optional[s
         else:
             raise PipelineError("no gate is open, so there is nothing to approve: "
                                 + _where(ctx))
+        said["approved"] = kind
         led["awaiting"] = None
 
     elif decision == "change":

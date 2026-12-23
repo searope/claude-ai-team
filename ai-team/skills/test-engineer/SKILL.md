@@ -13,7 +13,7 @@ model: claude-opus-5-5
 effort: medium
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "8.6"
+  version: "8.7"
   role: "Adversarial Test Engineer"
 ---
 
@@ -72,8 +72,11 @@ write no test for what it leaves alone. Execute the test runners.
 
 ### Phase 3: Completion
 Write your handoff. After the handoff block, add the matrix mapping each
-Acceptance Criterion and Invariant to its tests, or to the review, and name
-each designed width that no test opens.
+Acceptance Criterion and Invariant to its tests, or to the review. Then, under
+`### Not Checked`, list what no test of yours opens or measures, such as a
+designed width, the contrast or the focus order, or write `none`. The review
+cannot see these either: they are for the user to look at. No Acceptance
+Criterion or Invariant goes there: one that cannot be tested is escalated.
 
 - `DONE` requires every test to pass and every Acceptance Criterion and
   Invariant to be mapped.

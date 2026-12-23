@@ -222,11 +222,35 @@ def _expand_braces(glob: str) -> List[str]:
     return [g for part in m.group(1).split(",") for g in _expand_braces(glob[:m.start()] + part + glob[m.end():])]
 
 
+def _glob_parts(glob: str) -> List[str]:
+    """The globs in one Grep `glob`: it is split on spaces and on the commas outside braces."""
+    return re.findall(r"(?:\{(?:[^{}]|\{[^{}]*\})*\}|[^\s,])+", glob)
+
+
+def _glob_finds(glob: str, name: str) -> bool:
+    """Whether a Grep `glob` finds a file of that name, and also True where that is not plain to see. The last
+    part that matches decides, a glob that only leaves files out finds all the others, and a part that starts
+    with # is a comment."""
+    if glob.count("{") > 5 or not glob.isascii():
+        return True
+    parts = [part for part in _glob_parts(glob) if not part.startswith("#")]
+    found = all(part.startswith("!") for part in parts)
+    for part in parts:
+        for plain in _expand_braces(part[1:] if part.startswith("!") else part):
+            odd = re.search(r"[\[\]{}\\]", plain) or re.search(r"[{,][,}]", part)
+            if not part.startswith("!"):
+                last = plain.rstrip("/").rsplit("/", 1)[-1].lower()
+                found = found or bool(odd) or fnmatch.fnmatchcase(name.lower(), last)
+            elif not odd and "/" not in plain and fnmatch.fnmatchcase(name, plain):
+                found = False
+    return found
+
+
 def _secret_of_glob(glob: str) -> Optional[str]:
     """A file holding secrets that a Grep glob finds: such a glob overrides .gitignore."""
     if glob.count("{") > 5:
         return ".env"  # too many forms to try: no plain search needs them
-    for part in re.findall(r"(?:\{(?:[^{}]|\{[^{}]*\})*\}|[^\s,])+", glob):   # split on spaces and outer commas
+    for part in _glob_parts(glob):
         if part.startswith("!"):
             continue  # it leaves files out
         for plain in _expand_braces(part):
@@ -1766,6 +1790,9 @@ SHELL_TOOLS = {"Bash", "PowerShell"}
 
 ADVICE = ("Do not retry it in another form. If your work needs it, say so in your handoff as the "
           "pipeline rules say.")
+SHELL_ADVICE = ("Do not retry it in another form; only a command that your rules, skill or project file spell out "
+                "may run once, as it stands there and on its own. If your work needs more, say so in your handoff as "
+                "the pipeline rules say.")
 # For a command the guard could not read: the plain spelling of the same command is the one retry it asks for.
 ONCE = "If that is blocked too, say so in your handoff as the pipeline rules say."
 PLAIN = ("The guard reads only a command spelled out plainly. If your work needs this command, run it once "
@@ -1801,10 +1828,16 @@ def decide(event: Dict[str, Any], agent: Optional[str]) -> Optional[str]:
                 if (key + "/").startswith(UNREADABLE_PREFIXES) or (tool == "Grep" and key == ".ai-team"):
                     return (f"Blocked by the AI team guard: {rel} holds the orchestrator's state, which no agent "
                             f"reads; what you need of it is in your dispatch.")
-                if key in deny_read or (key.startswith(".ai-team") and any(d.startswith(key + "/")
-                                                                           for d in deny_read)):
-                    return (f"Blocked by the AI team guard: {rel} is or holds the first review's report, and the "
-                            f"second review stays independent of it. Go on without it.")
+                if key in deny_read:
+                    return (f"Blocked by the AI team guard: {rel} is the first review's report, and the second "
+                            f"review stays independent of it. Go on without it.")
+                held = [d for d in deny_read if key.startswith(".ai-team") and d.startswith(key + "/")]
+                glob = tinput.get("glob") or ""
+                if any(not isinstance(glob, str) or _glob_finds(glob, d.rsplit("/", 1)[-1]) for d in held):
+                    return (f"Blocked by the AI team guard: {rel} also holds the first review's report, and the "
+                            f"second review stays independent of it. Search again with a `glob` that leaves it out, "
+                            f"such as `{(active or {}).get('slug')}-{{pm,copy,ui,arch,dev,devops,test}}-context.md`, "
+                            f"or read the files your dispatch names.")
         pattern_glob = tinput.get("glob") or ""
         sample = _secret_of_glob(pattern_glob) if tool == "Grep" and isinstance(pattern_glob, str) else None
         if sample:
@@ -1845,7 +1878,7 @@ def decide(event: Dict[str, Any], agent: Optional[str]) -> Optional[str]:
         fed = "\n" + "\n".join(_script_from_input(segment, seg) for segment, _, seg, _ in _commands(command, tool))
         if re.search(r"\.ai-team[/\\]+(?:state|snapshots)\b", text + fed, re.IGNORECASE):
             return ("Blocked by the AI team guard: the pipeline's state and snapshots are the orchestrator's, and "
-                    f"no agent reads or changes them. {ADVICE}")
+                    f"no agent reads or changes them. {SHELL_ADVICE}")
         code = inline_code_risk(command, tool)
         if code:
             return (f"Blocked by the AI team guard: inline code ({code}) runs a command or writes a file where the "
@@ -1853,23 +1886,23 @@ def decide(event: Dict[str, Any], agent: Optional[str]) -> Optional[str]:
         link = makes_link(command, tool)
         if link:
             return (f"Blocked by the AI team guard: `{link}` makes a link or a junction, and removing a worktree "
-                    f"can delete through one. {ADVICE}")
+                    f"can delete through one. {SHELL_ADVICE}")
         mutation = git_mutation(command, tool)
         if mutation:
             return (f"Blocked by the AI team guard: `{mutation}` is not one of the read-only git/gh forms an "
-                    f"agent may run; only the orchestrator changes the repository. {ADVICE}")
+                    f"agent may run; only the orchestrator changes the repository. {SHELL_ADVICE}")
         secret = secret_read(command, tool)
         if secret and secret.endswith(_UNKNOWN_FILE):
             return (f"Blocked by the AI team guard: the command reads {secret}. Run it once more with the file named "
                     f"in the command. {ONCE}")
         if secret:
-            return f"Blocked by the AI team guard: the command would read, print or copy secrets ({secret}). {ADVICE}"
+            return f"Blocked by the AI team guard: the command would read, print or copy secrets ({secret}). {SHELL_ADVICE}"
         if in_place_editor(command, tool):
             return ("Blocked by the AI team guard: edit project files with your file tools, never in place "
-                    "from the shell. " + ADVICE)
+                    "from the shell. " + SHELL_ADVICE)
         if _DOTNET_WRITE.search(text):
             return ("Blocked by the AI team guard: write files with your file tools, not with .NET calls from "
-                    "the shell. " + ADVICE)
+                    "the shell. " + SHELL_ADVICE)
         allow = (active or {}).get("allow", {})
         folder = _folder(command, tool, cwd, root)
         untracked = None
@@ -1897,10 +1930,10 @@ def decide(event: Dict[str, Any], agent: Optional[str]) -> Optional[str]:
                 return (f"Blocked by the AI team guard: the command {'takes away' if taken else 'writes'} {target}, "
                         f"which is not in the area of stage "
                         f"{(active or {}).get('label', 'none (no stage is dispatched)')}. "
-                        f"{'' if taken else 'Logs go to your scratch folder. '}{ADVICE}")
+                        f"{'' if taken else 'Logs go to your scratch folder. '}{SHELL_ADVICE}")
             if any(inside(resolved, d) for d in temps):
                 continue
             return (f"Blocked by the AI team guard: the command writes {target}, outside the project and outside "
-                    f"your scratch folder. {ADVICE}")
+                    f"your scratch folder. {SHELL_ADVICE}")
         return None
     return None

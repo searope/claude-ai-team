@@ -170,6 +170,7 @@ class PipelineTests(unittest.TestCase):
             out = self.ret()
             self.assertEqual(out["action"]["kind"], "mockup_gate")
             out = self.r.cli("decide", SLUG, "approve", "--dispatch")
+            self.assertEqual(out["decided"], {"decision": "approve", "approved": "mockup_gate"})
         self.assertEqual(out["dispatch"]["label"], "4. Architecture")
         self.r.adr()
         self.r.handoff("arch", "4. Architecture", "DONE", 0, later=True)
@@ -178,6 +179,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(out["action"]["kind"], "design_gate")
         if approve:
             out = self.r.cli("decide", SLUG, "approve", "--dispatch")
+            self.assertEqual(out["decided"]["approved"], "design_gate")
             self.assertEqual(out["dispatch"]["label"], "5. Coding")
         return out
 
@@ -958,6 +960,18 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("names src/pkg/:", problem("- Backend:\n  - `src/pkg/`") or "")
         self.assertIsNone(problem("- Unchanged:\n  - `src/pkg/`\n  - `src/**`"))  # the form the rules name
         self.assertIsNone(problem("- `app/[id]/page.tsx`"))
+
+    def test_the_design_gate_brings_what_the_design_stages_remarked(self):
+        self.run_design(text=False, approve=False)
+        handoffs = self.r.cli("next", SLUG)["action"]["details"]["design_handoffs"]
+        self.assertEqual([h["path"] for h in handoffs],
+                         [f".ai-team/scratchpad/{SLUG}-{name}-context.md" for name in ("pm", "arch")])
+        self.assertEqual(handoffs[1]["remarks"], "A remark after the block.\n\n## For Later Stages\n- watch the totals")
+        self.assertNotIn("Status:", handoffs[0]["remarks"])
+        self.r.write(handoffs[1]["path"], self.r.read(handoffs[1]["path"]) + "x" * 9000)
+        said = self.r.cli("next", SLUG)["action"]["details"]["design_handoffs"][1]
+        self.assertLess(len(said["remarks"]), 4200)
+        self.assertTrue(said["remarks"].endswith(f"the rest is in {said['path']}]"))
 
     def test_the_design_gate_shows_which_files_the_build_may_change(self):
         self.run_design(text=False, approve=False)
@@ -2133,6 +2147,7 @@ class ChecksTests(unittest.TestCase):
         self.assertEqual(len(out["action"]["details"]["commands"]), count)
         self.assertTrue(out["action"]["options"][0]["run"].startswith(f"ai_team decide {SLUG} approve"))
         out = self.r.cli("decide", SLUG, "approve")
+        self.assertEqual(out["decided"]["approved"], "scans_approval")
         self.assertEqual(out["action"]["type"], "scan")
         return out
 
@@ -2532,7 +2547,25 @@ class GuardTests(unittest.TestCase):
                                        "created": time.time()})
         first = os.path.join(self.root, ".ai-team", "scratchpad", f"{SLUG}-security-context.md")
         self.assertIsNotNone(self.decide("Read", file_path=first))
+        self.assertIsNotNone(self.decide("Grep", pattern="x", path=first, glob=f"{SLUG}-dev-context.md"))
         self.assertIsNone(self.decide("Read", file_path=os.path.join(self.root, "src", "app.py")))
+        # The rules have it read a part of each earlier handoff, which one search does. Whether the folder may be
+        # searched depends on whether the glob finds the first review's report.
+        folder = os.path.dirname(first)
+        for glob in (f"{SLUG}-{{pm,copy,ui,arch,dev,devops,test}}-context.md", f"{SLUG}-dev-context.md",
+                     f"{SLUG}-dev-context.md, {SLUG}-pm-context.md", "*-scans.md", "!*security*",
+                     f"*-context.md !{SLUG}-security-context.md"):
+            self.assertIsNone(self.decide("Grep", pattern="## For Later", path=folder, glob=glob), glob)
+        for glob in (None, "", "*", "*.md", f"{SLUG}-*-context.md", f"{SLUG}-{{dev,security}}-context.md",
+                     f"{SLUG}-dev-context.md {SLUG}-SECURITY-context.md", "**", "**/*.md", "!*-dev-*",
+                     f"!*security* {SLUG}-s*", f"{SLUG}-[a-z]*-context.md", f"{SLUG}-[!d]*-context.md",
+                     f"{SLUG}-\\security-context.md", "!docs/*", "!{,x}*", "!!*", "!*SECURITY*", "#x",
+                     "#x !y", f"{SLUG}-dev-context.md\ufeff*", "{a,{b,{c,{d,{e,{f,*}}}}}}"):
+            said = self.decide("Grep", pattern="## For Later", path=folder, **({} if glob is None else {"glob": glob}))
+            self.assertIn("a `glob` that leaves it out", said or "", glob)
+        shown = re.search(r"such as `([^`]+)`", said).group(1)
+        self.assertIn(SLUG, shown)
+        self.assertIsNone(self.decide("Grep", pattern="## For Later", path=folder, glob=shown))
 
     def test_default_deny_closes_the_reviewed_bypasses(self):
         j = lambda *p: os.path.join(self.root, *p)  # noqa: E731
