@@ -1836,8 +1836,8 @@ def decide(event: Dict[str, Any], agent: Optional[str]) -> Optional[str]:
                 if any(not isinstance(glob, str) or _glob_finds(glob, d.rsplit("/", 1)[-1]) for d in held):
                     return (f"Blocked by the AI team guard: {rel} also holds the first review's report, and the "
                             f"second review stays independent of it. Search again with a `glob` that leaves it out, "
-                            f"such as `{(active or {}).get('slug')}-{{pm,copy,ui,arch,dev,devops,test}}-context.md`, "
-                            f"or read the files your dispatch names.")
+                            f"such as `{(active or {}).get('slug')}-notes-for-review2.md`, or read the files your "
+                            f"dispatch names.")
         pattern_glob = tinput.get("glob") or ""
         sample = _secret_of_glob(pattern_glob) if tool == "Grep" and isinstance(pattern_glob, str) else None
         if sample:

@@ -13,7 +13,7 @@ model: claude-opus-5-5
 effort: medium
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "6.4"
+  version: "6.5"
   role: "Principal DevOps Engineer"
 ---
 
@@ -32,8 +32,8 @@ Arguments: $ARGUMENTS
 ---
 
 ## Inputs and Output
-- **Inputs:** the artifacts your dispatch lists, and the application code the
-  infrastructure has to serve.
+- **Inputs:** every file on the `Inputs` line of your dispatch, and the
+  application code the infrastructure has to serve.
 - **Output:** changes in the `Infra` area, and your handoff.
 
 ---

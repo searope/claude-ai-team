@@ -196,7 +196,7 @@ class Handoff:
     blocked_on: List[str] = field(default_factory=list)
     blocked_on_raw: str = ""
     reason: str = ""
-    has_for_later: bool = False
+    for_later: str = ""
     remarks: str = ""
     mtime: float = 0.0
     text: str = ""
@@ -226,6 +226,29 @@ def split_areas(raw: str) -> List[str]:
         if area not in areas:
             areas.append(area)
     return areas
+
+
+# `## For Later Stages`, also numbered, in bold or with the first note on the same line; or a sentence that starts so
+_LATER_TITLE = re.compile(r"\s*(?:#{1,6}\s|(?:[-*+]\s+)?(?:\*\*|__))[\W\d_]*(?:notes\s+)?for\s+later\s+stages(?![^\W_])"
+                          r"\s*(?:\*\*|__)?\s*:?(?:\*\*|__)?(.*)$", re.IGNORECASE)
+_LATER_WORDS = re.compile(r"\s*(?:[-*+]\s+)?(?:Notes for|For)\s+[Ll]ater\s+[Ss]tages\b")
+_NO_NOTES = re.compile(r"[\W_]*(?:none|nothing|n/?a)(?:\s+(?:so far|yet|to add|to note))?[\W_]*", re.IGNORECASE)
+
+
+def for_later_part(text: str) -> str:
+    """The notes for later stages: all from their heading to the end of the handoff, whose last part they are.
+
+    Where a handoff goes on after them, that comes along: to guess where the notes end would lose some of them.
+    """
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
+        title = _LATER_TITLE.match(line)
+        if title or _LATER_WORDS.match(line):
+            first = re.sub(r"(?:^|\s+)#+\s*$", "", title.group(1)).strip() if title else line
+            part = "\n".join([first, *lines[idx + 1:]]).strip("\n").rstrip()
+            own = re.split(r"^#{1,6}\s", part, maxsplit=1, flags=re.MULTILINE)[0]
+            return "" if _NO_NOTES.fullmatch(own) else part
+    return ""
 
 
 def parse_handoff(root: str, rel: str) -> Handoff:
@@ -268,8 +291,8 @@ def parse_handoff(root: str, rel: str) -> Handoff:
         elif name == "reason":
             h.reason = value
     rest = "\n".join(lines[end:]).strip()
-    h.has_for_later = bool(re.search(r"^#{2,4}\s+For Later Stages\s*$", text, re.MULTILINE | re.IGNORECASE))
     h.remarks = rest
+    h.for_later = for_later_part(text)
     return h
 
 

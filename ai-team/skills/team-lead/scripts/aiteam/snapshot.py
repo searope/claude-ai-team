@@ -81,11 +81,12 @@ def owned_by_tool(slug: str) -> set:
     must be caught.
     """
     return {model.ledger_json_path(slug), model.ledger_md_path(slug), model.notes_path(slug),
-            model.change_record_path(slug), model.scan_report_path(slug)}
+            model.change_record_path(slug), model.scan_report_path(slug), *model.stage_notes_paths(slug)}
 
 
 def _skip(rel: str, slug: str) -> bool:
-    if rel in owned_by_tool(slug):
+    own = owned_by_tool(slug)
+    if rel in own or (rel.endswith(".tmp") and rel[:-len(".tmp")] in own):
         return True
     if any(rel.startswith(skip + "/") for skip in EXTRA_SKIP):
         return True

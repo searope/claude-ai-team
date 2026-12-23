@@ -18,7 +18,7 @@ allowed-tools:
   - "Edit(.ai-team/scratchpad/**)"
   - "Write(.ai-team/scratchpad/**)"
 metadata:
-  version: "8.5"
+  version: "8.6"
   role: "Principal Product Manager"
 ---
 
@@ -37,10 +37,10 @@ Arguments: $ARGUMENTS
 
 The arguments are your dispatch. A dispatch with no `Rules` line is not a
 dispatch of the pipeline: write nothing, and tell the user that a feature is
-started and continued through the pipeline. Otherwise read the two files it
+started and continued through the pipeline. Otherwise read the files it
 names, unless they are already in this conversation: the pipeline rules on its
-`Rules` line, which bind you, and the project file on its `Project`
-line.
+`Rules` line, which bind you, the project file on its `Project` line, and
+every file on its `Inputs` line.
 
 The direction in the dispatch and the conversation so far are the user's
 request.
@@ -48,7 +48,8 @@ request.
 ---
 
 ## Inputs and Output
-- **Inputs:** the user's dialogue, and repository files for context.
+- **Inputs:** the user's dialogue, every file on the `Inputs` line of your
+  dispatch, and repository files for context.
 - **Output:** the spec, and your handoff.
 
 ---

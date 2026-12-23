@@ -62,10 +62,10 @@ feature needs them, and the second review when the project turns it on.
   names the area it is blocked on, and the tool routes that to the stage that writes the area.
 - Agents do not talk to each other. A stage builds on **artifacts** whose required fields the rules define, and
   reports to `team-lead` in a **handoff**. No agent reads another agent's handoff unless its dispatch cites it.
-  A note for later stages has a fixed heading in the handoff, and the tool names that handoff in the dispatches
-  that follow. What only `team-lead` knows, such as a decision of yours that no artifact records, it adds to a
-  notes file that the dispatches name as well. What two roles have to agree on, such as what makes a test count,
-  is in the Artifact Contracts of the rules and in neither skill.
+  A note for later stages has a fixed heading in the handoff. What only `team-lead` knows, such as a decision of
+  yours that no artifact records, it adds to a notes file of its own. For each dispatch the tool collects both
+  into one notes file for that stage. A review's notes go to you and to no stage. What two roles have to agree on, such as what makes a test count, is in the
+  Artifact Contracts of the rules and in neither skill.
 - A **project file**, `.claude/ai-team-project.md`, is all a project holds: its source, test and infra paths, its
   git workflow settings, how a page is rendered for a mock-up, its scans, whether the second review runs, its
   overrides of the rules, and a few lines that say when the pipeline applies.

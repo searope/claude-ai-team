@@ -1,6 +1,6 @@
 # AI Team Pipeline: Rules for Every Agent
 
-**Pipeline Version:** 8.2
+**Pipeline Version:** 8.3
 
 Feature work runs through a pipeline of stages. Each stage is the work of one
 skill, carried out by an agent that the orchestrator dispatches. The
@@ -380,11 +380,13 @@ Files: <paths that may change>
 - `Stage` says which stage the agent is running. Where the project file gives
   a gate or a note for a numbered stage, this is how the agent knows which
   ones are its own.
-- `Inputs` are the artifacts of this feature that the stage builds on. What
-  each of them holds is in §4. The line can also name notes: the handoff file
-  of another stage, or the orchestrator's own notes for the feature. In those
-  the agent reads the part under `## For Later Stages` (see Handoff). An agent
-  may also read anything else in the project that its work needs.
+- `Inputs` are the files of this feature that the stage builds on. The agent
+  reads every one of them before it starts its work. They are the artifacts,
+  whose contents §4 describes, and, last on the line, the notes for the stage.
+  The tool writes that notes file for each dispatch: what the earlier stages
+  left under `## For Later Stages` (see Handoff), and what the orchestrator
+  noted. An agent may also read anything else in the project
+  that its work needs.
 - A stage whose own artifact already exists is revising it. It reads the
   artifact first, changes what the dispatch calls for and keeps the rest: keys
   and numbers stay as they are, and `Revision`, where the artifact has one,
@@ -416,8 +418,8 @@ area that has to change:
 
 **Handoff.** Every agent ends by writing its handoff file: the block below,
 followed by whatever its skill adds and, when it has notes for later stages,
-by a part headed `## For Later Stages`. It returns the same text as its final
-message. An agent that has no file-writing tools only returns it, and the
+by a part headed `## For Later Stages`, which comes last. It returns the same
+text as its final message. An agent that has no file-writing tools only returns it, and the
 orchestrator writes the file. A handoff is addressed to the orchestrator: no
 agent reads another agent's handoff unless its dispatch cites it. It is
 short, and it does not repeat what the stage's artifact holds. A handoff
@@ -487,9 +489,12 @@ dispatch, or of another round, is stale.
   later stages build on. What a later stage should know and no artifact holds
   goes under the heading `## For Later Stages` in the handoff, one item per
   line: a risk, something the agent could not check, existing work that will
-  have to change. The orchestrator names that handoff on `Inputs` of the
-  dispatches that follow. Such a note informs and changes no contract: where
-  it disagrees with an artifact, the artifact counts.
+  have to change. The tool copies everything from that heading on into the
+  notes of the stages that follow, so each item has to make sense without the
+  rest of the handoff. What
+  a review writes there goes to the user and to no stage. Such a note informs
+  and changes no contract: where it disagrees with an artifact, the artifact
+  counts.
 - An agent with nothing to change on a re-run reports `DONE`.
 
 ---

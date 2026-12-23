@@ -13,7 +13,7 @@ model: claude-opus-5-5
 effort: medium
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "7.6"
+  version: "7.7"
   role: "Principal UI/UX Designer"
 ---
 
@@ -35,7 +35,7 @@ Arguments: $ARGUMENTS
 ---
 
 ## Inputs and Output
-- **Inputs:** the artifacts your dispatch lists.
+- **Inputs:** every file on the `Inputs` line of your dispatch.
 - **Output:** the UI spec, the mock-up, and your handoff.
 
 ---
