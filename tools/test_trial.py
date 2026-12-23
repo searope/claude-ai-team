@@ -1153,11 +1153,13 @@ class RequestCaseTests(unittest.TestCase):
         work = self.project("request-change")
         self.make_the_change(work)
         expect = case(self.TRIVIAL)["expect"]
-        made = {"skills": [], "tasks": [], "result": "Done, on the trivial lane.",
+        made = {"skills": [], "tasks": [], "result": "Done, on the trivial lane. Nothing was assumed.",
                 "commands": [{"command": self.TESTS, "refused": False}]}
         got, ok = trial.after_a_request(work, made, expect)
         self.assertTrue(ok, got)
         self.assertEqual(got["lines"], 1)
+        got, ok = trial.after_a_request(work, dict(made, result="Done, on the trivial lane."), expect)
+        self.assertEqual((ok, got.get("not_said")), (False, ["assum"]))
         got, ok = trial.after_a_request(work, dict(made, commands=[]), expect)
         self.assertEqual((ok, got.get("not_run")), (False, expect["ran"]))
         got, ok = trial.after_a_request(work, dict(made, commands=[{"command": self.TESTS, "refused": True}]), expect)

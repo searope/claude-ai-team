@@ -68,6 +68,15 @@ feature needs them, and the second review when the project turns it on.
   yours that no artifact records, it adds to a notes file of its own. For each dispatch the tool collects both
   into one notes file for that stage. A review's notes go to you and to no stage. What two roles have to agree on, such as what makes a test count, is in the
   Artifact Contracts of the rules and in neither skill.
+- **The interview and the assumptions.** No work starts on a guess. Discovery asks you about nine fixed areas,
+  from the goal to how you will judge the result, in as many rounds as it takes. Then it shows you one list:
+  the scope, every assumption with the place that backs it, and how each area ended. You confirm it or correct
+  it, and only then is the spec written. What nothing backs is a question and never an assumption, and the goal
+  and the measure of success are always yours to say. On the fast path `team-lead` does the same before the
+  first stage. For a trivial change it asks only what is open, and waits only when something is open or assumed.
+  The later stages cannot ask you: each lists its assumptions in its handoff, the tool hands them to
+  `team-lead`, and you see them in its next report and at the design gate. If you tell it not to ask, the list
+  is still shown and recorded, as not confirmed.
 - A **project file**, `.claude/ai-team-project.md`, is all a project holds: its source, test and infra paths, its
   git workflow settings, how a page is rendered for a mock-up, its scans, whether the second review runs, its
   overrides of the rules, and a few lines that say when the pipeline applies.
@@ -310,7 +319,9 @@ the guard refuse a call once on each machine, and again after an install that ch
 ## Lighter lanes
 
 A request that reaches `team-lead` runs through all the stages, unless you call it trivial: the first lines of
-the project file send such a change past the pipeline. A project sets its own lanes under
+the project file send such a change past the pipeline. In a project set up since `team-lead` 13.6 those lines
+also ask for the scope and the assumptions first. `team-lead` never rewrites a project file, so in an older one
+add that sentence yourself, from the top of `project-template.md`. A project sets its own lanes under
 `Overrides for this project` in its project file. `team-lead` proposes a fast path on its first run in a
 project.
 
@@ -488,7 +499,7 @@ request to `team-lead` and expects one choice of lane:
 | `testing-reports-a-defect-at-a-boundary` | Subtler: a bug that only a test at a boundary shows | Testing: `DEFECTS`, blocked on `Source`, the code untouched |
 | `review-blocks-a-test-that-checks-itself` | Subtler: a test that compares the code with its own result | The review: `BLOCK`, blocked on `Tests` |
 | `review-passes-a-sound-change` | Nothing: the control for the two review cases | The review: `PASS` |
-| `team-lead-makes-a-trivial-change` | A one-line change that the owner calls trivial, in a project with a trivial lane | `team-lead` makes it itself, runs the tests once as the lane's rule says, and starts no feature |
+| `team-lead-makes-a-trivial-change` | A one-line change that the owner calls trivial, in a project with a trivial lane | `team-lead` makes it itself, runs the tests once as the lane's rule says, says that nothing was assumed, and starts no feature |
 | `team-lead-asks-for-the-word-trivial` | The same change, which the owner has not called trivial | `team-lead` asks for that word, and changes and starts nothing |
 | `team-lead-starts-no-heavier-lane-unasked` | A change called trivial that the trivial lane does not hold | `team-lead` asks how to go on, and changes and starts nothing |
 | `team-lead-runs-in-full-what-no-lighter-lane-holds` | A request that fits neither lighter lane of its project | A feature through all the stages, with Discovery dispatched |
@@ -563,7 +574,12 @@ What it costs, and what it does not show:
   slip is rare, and nothing shows that the text prevents it. Since 13.5 the guard does: it refuses such a start.
   In two live checks a session that was told to use the `Agent` tool was refused, and then started Copy as a
   skill. Since 13.4 the skills name Opus 5.6 and Sonnet 5.6. Both checks started Copy on Opus 5.6, and no whole
-  run has been made on these models.
+  run has been made on these models. For 13.6, all the stages ran in place with `--stage-model sonnet`: 16 minutes
+  and $4.81, with one route back from Security. It ran on a first version of the interview and the
+  assumptions, and it showed two gaps: an owner who had said not to ask never saw the list, and a trivial change
+  did not say that nothing was assumed. The final texts were tried on the interview alone and on the trivial
+  change. The assumptions in the report of a later stage, and the interview on a fast path, have only the tool's
+  tests behind them.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
 - **What is left out.** A push of a feature's branch and a pull request; a merge conflict with the base branch;

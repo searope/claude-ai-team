@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, List, Optional, Tuple
 
-PIPELINE_VERSION = "8.3"
+PIPELINE_VERSION = "8.4"
 LEDGER_SCHEMA = 1
 
 AREAS = ("Spec", "Copy", "UI spec", "ADR", "Source", "Tests", "Infra")
