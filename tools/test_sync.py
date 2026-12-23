@@ -48,6 +48,7 @@ class SyncCalls:
 
     shell = ""
     told = ""
+    env: dict[str, str] = {}
 
     @classmethod
     def setUpClass(cls):
@@ -73,9 +74,11 @@ class SyncCalls:
             write(self.plugin, rel, text)
 
     def sync(self, mode: str, before: str = "") -> tuple[int, str]:
-        """Runs the script in a prompt, after the command `before`. Gives $LASTEXITCODE and what was printed."""
-        env = dict(os.environ, SYNC_SCRIPT=os.path.join(self.repo, "sync.ps1"), SYNC_CLAUDE=self.claude)
-        command = f"{before}; & $env:SYNC_SCRIPT {mode} -ClaudeDir $env:SYNC_CLAUDE; exit $LASTEXITCODE"
+        """Runs the script in a prompt, after the command `before`. Gives $LASTEXITCODE and what was printed,
+        or 99 when an error ended the script: that leaves $LASTEXITCODE as it was."""
+        env = dict(os.environ, SYNC_SCRIPT=os.path.join(self.repo, "sync.ps1"), SYNC_CLAUDE=self.claude, **self.env)
+        command = (f"{before}; try {{ & $env:SYNC_SCRIPT {mode} -ClaudeDir $env:SYNC_CLAUDE }}"
+                   " catch { $_ | Out-String; exit 99 }; exit $LASTEXITCODE")
         # a policy that is set for scripts on this machine does not matter to what the script does
         proc = subprocess.run([self.exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
                                command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, timeout=120)
@@ -148,6 +151,17 @@ class SyncCalls:
         write(self.live, "SKILL.md", "changed\n")
         self.ends(1, "check", "differs: SKILL.md", before=before)
 
+    def test_a_relative_claude_dir(self):
+        self.ends(0, "install")
+        there = f"Set-Location -LiteralPath '{self.claude}'; $env:SYNC_CLAUDE = '.'"
+        self.ends(0, "check", "match.", before=there)
+        write(self.live, "SKILL.md", "changed\n")
+        self.ends(1, "check", "differs: SKILL.md", before=there)
+
+    def test_an_error_ends_the_script(self):
+        write(self.repo, "team.json", json.dumps(dict(TEAM, skills=[""])))
+        self.ends(99, "check", "Nothing was done.")
+
     def test_the_old_layout_is_named_and_retired(self):
         write(self.claude, "skills/first-role/SKILL.md", FILES["skills/first-role/SKILL.md"])
         write(self.claude, "skills/second-role/SKILL.md", "---\nname: a-skill-of-your-own\n---\n")
@@ -175,6 +189,21 @@ class SyncCalls:
 
 class WindowsPowerShellTests(SyncCalls, unittest.TestCase):
     shell, told = "powershell", "Windows PowerShell"
+
+    def test_started_from_inside_powershell_7(self):
+        # With a program between the two, such as Git Bash or Python, Windows PowerShell looks for its modules in
+        # PowerShell 7's folders first. This is that version's module as Windows PowerShell sees it: it loads,
+        # and the commands that are functions in Windows PowerShell's own module, such as Get-FileHash, are gone.
+        modules = os.path.join(os.path.realpath(self.dir.name), "modules")
+        write(modules, "Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1",
+              "@{ ModuleVersion = '7.0.0.0'; GUID = '1DA87E53-152B-403E-98DC-74D7B4D63D59'; PowerShellVersion = '3.0'\n"
+              "CompatiblePSEditions = @('Core'); FunctionsToExport = @(); CmdletsToExport = @('Get-FileHash',\n"
+              "'ConvertFrom-Json', 'Sort-Object'); NestedModules = @('Microsoft.PowerShell.Commands.Utility.dll') }\n")
+        self.env = {"PSModulePath": os.pathsep.join([modules, os.environ.get("PSModulePath", "")])}
+        self.ends(0, "install", "Installed into ")
+        self.ends(0, "check", "match.")
+        write(self.live, "SKILL.md", "changed\n")
+        self.ends(1, "check", "differs: SKILL.md")
 
 
 class PowerShell7Tests(SyncCalls, unittest.TestCase):

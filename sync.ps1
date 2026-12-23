@@ -97,9 +97,12 @@ function Get-StrangeEntries([string]$Root) {
     }
 }
 
+# Not with Get-FileHash: Windows PowerShell does not find it when it was started from inside PowerShell 7.
 function Get-ContentHash([string]$Path) {
-    if (Test-Path -LiteralPath $Path) { return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
-    return $null
+    if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Path).ProviderPath)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return [System.BitConverter]::ToString($sha.ComputeHash($bytes)) } finally { $sha.Dispose() }
 }
 
 # One line for each file that is not the same in the repository and in Claude Code's folders.
