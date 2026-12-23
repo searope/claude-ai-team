@@ -40,7 +40,8 @@ the only thing that writes there. Follow "Change the team" in `README.md`:
 When the pipeline rules change, raise `Pipeline Version` in the three places "Change the team" in `README.md`
 names: the rules file, step 1 of `Setup` in `team-lead`, and `PIPELINE_VERSION` in the tool's `model.py`.
 `ai_team.py doctor` warns when they disagree. When a skill changes, raise its `metadata.version`. Keep existing
-ledgers and handoffs readable.
+ledgers and handoffs readable. After a change to the tool, the guard or a text of the team, run
+`python tools/run_tests.py engine`, the quick way to run the tests. It starts no model.
 
 Claude Code knows the plugin's skills and agent types as `ai-team:<name>`. A stage skill that names an agent
 type Claude Code does not know runs without an error as a general agent, with every tool and outside the
