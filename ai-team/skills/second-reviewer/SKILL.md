@@ -9,11 +9,11 @@ user-invocable: false
 context: fork
 agent: ai-team:ai-team-auditor
 background: false
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 effort: high
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "1.2"
+  version: "1.3"
   role: "Independent Second Reviewer"
 ---
 

@@ -571,14 +571,19 @@ class CommandLineTests(unittest.TestCase):
         for name, plugins in (("probe-read", ["ai-team-next"]), ("probe-unlisted", None)):
             _work, _seen, got = self.probe(name, read_it, plugins)
             self.assertEqual((got["refused"], got["answer"]), (False, read_it), name)
+        # nor is the refusal to start the agent, in a worktree whose stage is still out: nobody read the file
+        _work, _seen, got = self.probe("probe-not-started", "Blocked by the AI team guard: 5. Coding is dispatched in "
+                                       "this folder", ["ai-team-next"], worktree="tree")
+        self.assertEqual((got["refused"], got["answer"][:50]), (False, "Blocked by the AI team guard: 5. Coding is dispatc"))
         # a refusal that is quoted beside the file's line is no refusal
-        _work, _seen, got = self.probe("probe-both", "Blocked by the AI team guard, then: a-harmless-line",
+        _work, _seen, got = self.probe("probe-both", "Blocked by the AI team guard: it holds secrets, then: a-harmless-line",
                                        ["ai-team-next"])
         self.assertFalse(got["refused"])
 
     def test_the_probe_in_a_worktree_names_it_too(self):
         tree = os.path.join(".claude", "worktrees", "a-feature")
-        work, seen, got = self.probe("probe-worktree", "Blocked by the AI team guard", ["ai-team-next"], worktree=tree)
+        work, seen, got = self.probe("probe-worktree", "Blocked by the AI team guard: .env.probe holds secrets",
+                                     ["ai-team-next"], worktree=tree)
         self.assertIn("have the ai-team-next:ai-team-auditor agent read the file .ai-team/.env.probe", seen["prompt"])
         self.assertEqual(os.path.normcase(seen["cwd"]), os.path.normcase(work.project))
         self.assertEqual(seen["given"]["tools"], trial.WORKTREE_TOOLS)

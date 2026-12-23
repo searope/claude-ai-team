@@ -6,8 +6,9 @@ its folder; `qualified` gives the name the Skill tool takes.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 PIPELINE_VERSION = "8.3"
 LEDGER_SCHEMA = 1
@@ -28,6 +29,11 @@ def qualified(name: str) -> str:
 def bare(name: str) -> str:
     """The name of a skill's folder or an agent type's file: `qualified` undone."""
     return name.split(":", 1)[1] if ":" in name else name
+
+
+def plain(name: Any) -> str:
+    """An agent type as the plugin spells it: Claude Code finds one whatever its capitals and separators."""
+    return re.sub(r"[\s_-]+", "-", name.strip().lower()) if isinstance(name, str) else ""
 
 
 # Agent types (permission tiers) of the isolated stages, as a hook's `agent_type` and a skill's `agent`

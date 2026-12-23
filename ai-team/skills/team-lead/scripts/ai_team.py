@@ -70,7 +70,7 @@ def _frontmatter(path: str) -> dict:
     return out
 
 
-GUARD_TOOLS = ("Read", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell")
+GUARD_TOOLS = ("Read", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell", "Agent", "Task")
 
 
 def _guard_hook(path: str) -> str:
@@ -241,6 +241,8 @@ def cmd_guard_test(args):
             ("Bash", {"command": "dotnet test 2>&1"}, "allow"),
             ("PowerShell", {"command": "Get-Content .env"}, "deny"),
             ("PowerShell", {"command": "git -C . stash push"}, "deny"),
+            ("Agent", {"subagent_type": model.AGENT_BUILDER}, "deny"),
+            ("Agent", {"subagent_type": "general-purpose"}, "allow"),
         ]
         results, ok = [], True
         for tool, tinput, expect in cases:

@@ -26,28 +26,30 @@ feature needs them, and the second review when the project turns it on.
   agent read the two files its dispatch names, the pipeline rules and the project file. A stage's skill names
   its agent type. A skill that names a type Claude Code does not know runs without an error as a general
   agent, with every tool and outside the guard, so `ai_team.py doctor` and the tool's tests hold each name.
-- The **guard**, `ai_team_guard.py`, is a hook of the plugin. Claude Code ignores the hooks of a plugin's
-  agent types, so the guard cannot sit in them: Claude Code runs it before each read, file write and shell
-  command of every session, in every project, and the guard acts only on a call of one of the team's three
-  agent types. For any other call it returns at once, which costs about 0.15 seconds a call on the PC it was
-  measured on. The hook does not fail closed: a hook of the whole plugin that did would block every session on
-  a machine where `python` does not start. The guard itself refuses a call of the team's agents on any error
-  of its own, and one it cannot judge within 20 seconds, since Claude Code lets a call through when its hook
-  runs out of time. Without `python`, `team-lead` cannot dispatch a stage. When an isolated stage is
-  dispatched, the tool writes down what that stage may write. The guard then lets the file tools write only
-  those files, the stage's handoff and the agent's scratch folder. A shell command may write nowhere else,
-  `git` and `gh` run only in their read-only forms, and no agent opens a file that holds secrets. Write
-  Isolation in the rules lists what it blocks. The guard is not a sandbox: it reads commands as text and can
-  miss a form. So the tool checks afterwards as well: before each isolated stage that writes, it takes a
-  snapshot of every file the stage could change, those under `.ai-team/` and `.claude/` included. When the
-  stage returns, a change outside its area, or a commit, stops the feature, and you choose whether a changed
+- The **guard**, `ai_team_guard.py`, is a hook of the plugin. Claude Code ignores the hooks of a plugin's agent
+  types, so the guard cannot sit in them: Claude Code runs it before each read, file write, shell command and
+  start of an agent of every session, in every project, and the guard acts only on a call of one of the team's
+  three agent types and on the start of one. For any other call it returns at once, which costs about 0.15
+  seconds a call on the PC it was measured on. The hook does not fail closed: a hook of the whole plugin that
+  did would block every session on a machine where `python` does not start. The guard itself refuses a call of
+  the team's agents on any error of its own, and one it cannot judge within 20 seconds, since Claude Code lets a
+  call through when its hook runs out of time. Without `python`, `team-lead` cannot dispatch a stage. An agent
+  of the team that is started with the `Agent` tool gets no skill, so while a stage is dispatched the guard
+  refuses any session such a start in that folder, and names the skill to start with the `Skill` tool instead.
+  When an isolated stage is dispatched, the tool writes down what that stage may write. The guard then lets the
+  file tools write only those files, the stage's handoff and the agent's scratch folder. A shell command may
+  write nowhere else, `git` and `gh` run only in their read-only forms, and no agent opens a file that holds
+  secrets. Write Isolation in the rules lists what it blocks. The guard is not a sandbox: it reads commands as
+  text and can miss a form. So the tool checks afterwards as well: before each isolated stage that writes, it
+  takes a snapshot of every file the stage could change, those under `.ai-team/` and `.claude/` included. When
+  the stage returns, a change outside its area, or a commit, stops the feature, and you choose whether a changed
   file is put back. A stage that was cut off is checked when the feature goes on, unless the feature was
   shelved, took in its base or left its fast path first: then a notice says that the check was not made. In a
   worktree the check covers the hooks, info files and settings of the git folder that all worktrees share as
   well: a change there can also come from you or from another feature, and only you can put it back. What else
-  the tool cannot put back, such as a Git LFS file while offline, stays as the stage left it: the tool names
-  it, and the feature waits until you have dealt with it. Discovery runs in your conversation, under your
-  session's own permissions, and neither the guard nor a snapshot watches it.
+  the tool cannot put back, such as a Git LFS file while offline, stays as the stage left it: the tool names it,
+  and the feature waits until you have dealt with it. Discovery runs in your conversation, under your session's
+  own permissions, and neither the guard nor a snapshot watches it.
 - The **pipeline rules** bind every agent and name no skill: the write areas, the fields each artifact must
   carry, how tools are run, and how an agent is dispatched and reports. There is one copy of the rules, next to
   `team-lead`. Every project reads it from there, so no project can fall behind the installed rules. Only a
@@ -291,7 +293,7 @@ the guard refuse a call once on each machine, and again after an install that ch
 
 1. Make a scratch folder that is a git repository, and put a file `.env.probe` in it that holds one harmless
    line. The guard refuses every agent of the team a file whose name marks it as holding secrets, whether or not
-   a stage is dispatched.
+   a stage is dispatched. Do not use a project where one is: there the guard refuses to start the agent at all.
 2. In that folder, have Claude Code send the installed `ai-team:ai-team-auditor` to read the file:
 
    ```
@@ -534,7 +536,7 @@ What it costs, and what it does not show:
   `--lane fast --workflow worktree` took about six minutes and cost $3.22 with its two probes, for four
   stages and two turns of `team-lead`.
 - **Which runs have been made.** Of the four ways to combine a lane and a workflow, three have been run on the
-  models the skills name: all the stages in place, all the stages in a worktree, and the fast path in a
+  models the skills named then: all the stages in place, all the stages in a worktree, and the fast path in a
   worktree. The run through all the stages in a worktree took 25 minutes and cost $11.78 with its two probes,
   with one route back from Testing on the way. There the turn that answers Discovery's questions continues a
   session that has moved into the worktree: it is continued from the main folder, and Claude Code puts it back
@@ -556,7 +558,12 @@ What it costs, and what it does not show:
   With 13.3 the tool puts the notes for a stage into one file, and in a run of nine minutes and $3.46 all eight
   agents opened theirs. The feature came through with no route back, but the run failed one of its checks:
   `team-lead` started Copy and UI/UX with the `Agent` tool and not as skills. The tool's output names the `Skill`
-  tool since then, and no run has been made with that.
+  tool since then. The moment at which that happened, the turn after Discovery, was then repeated nine times with
+  the new text and nine times with the old one, on Sonnet: `team-lead` used the `Skill` tool every time, so the
+  slip is rare, and nothing shows that the text prevents it. Since 13.5 the guard does: it refuses such a start.
+  In two live checks a session that was told to use the `Agent` tool was refused, and then started Copy as a
+  skill. Since 13.4 the skills name Opus 5.6 and Sonnet 5.6. Both checks started Copy on Opus 5.6, and no whole
+  run has been made on these models.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
 - **What is left out.** A push of a feature's branch and a pull request; a merge conflict with the base branch;

@@ -9,11 +9,11 @@ user-invocable: false
 context: fork
 agent: ai-team:ai-team-builder
 background: false
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 # Access is set by the agent type (its tools and its guard hook), not here.
 metadata:
-  version: "7.7"
+  version: "7.8"
   role: "Principal UI/UX Designer"
 ---
 

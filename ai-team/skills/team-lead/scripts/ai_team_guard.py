@@ -4,7 +4,8 @@
 Registered once, in the plugin's hooks/hooks.json, without `--agent`: Claude Code ignores
 the hooks of a plugin's agent types, so the guard runs before the calls of every session
 and acts only where the hook input's `agent_type` is one of the pipeline's three agent
-types. For every other call it returns at once, before the guard's own code is loaded.
+types, or where the call starts an agent of one of them. For every other call it returns at
+once, before the guard's own code is loaded.
 With `--agent <name>` it decides for that agent type whatever the input says; the tests
 and a hook written into an agent definition use that.
 
@@ -14,6 +15,8 @@ It denies, with a reason the agent reads:
 - Read of files that hold secrets (.env, keys, credentials);
 - shell commands that change the repository (git commit, merge, stash, ...),
   print or copy secrets, edit files in place, or redirect output into the project.
+It denies any session the start of one of the three with the Agent tool while a stage is
+dispatched: such an agent gets no skill, and the Skill tool is how a stage starts.
 Everything else is left to Claude Code's normal permission flow.
 """
 
@@ -62,6 +65,14 @@ def _team_prefix() -> str:
         return ""
 
 
+def _started_type(event: dict) -> str:
+    """The agent type that a call of the Agent tool starts, as the call spells it, or "" for any other call."""
+    given = event.get("tool_input")
+    if event.get("tool_name") not in ("Agent", "Task") or not isinstance(given, dict):  # Task: its older name
+        return ""
+    return str(given.get("subagent_type") or "")
+
+
 def main() -> None:
     args = sys.argv[1:]
     agent = args[args.index("--agent") + 1] if "--agent" in args and args.index("--agent") + 1 < len(args) else None
@@ -80,7 +91,8 @@ def main() -> None:
         from aiteam import model  # noqa: E402
     except Exception as exc:  # a broken installation denies the team's agents, and only them
         prefix = _team_prefix()
-        if agent or (prefix and str(event.get("agent_type") or "").startswith(prefix)):
+        if agent or (prefix and (str(event.get("agent_type") or "").startswith(prefix)
+                                 or _started_type(event).strip().lower().startswith(prefix))):
             _deny(f"Blocked by the AI team guard: it could not load its package ({type(exc).__name__}: {exc}). "
                   "Report this in your handoff.")
         sys.exit(0)
@@ -89,8 +101,8 @@ def main() -> None:
         _deny(f"Blocked by the AI team guard: its hook names the agent type '{agent}', which is not one of the "
               f"pipeline's. Report this in your handoff.")
     agent = agent or event.get("agent_type")
-    if agent not in model.PIPELINE_AGENTS:
-        sys.exit(0)  # not a pipeline agent: no decision
+    if agent not in model.PIPELINE_AGENTS and model.plain(_started_type(event)) not in model.PIPELINE_AGENTS:
+        sys.exit(0)  # neither a call of a pipeline agent nor the start of one: no decision
     try:
         from aiteam import guard  # noqa: E402
 

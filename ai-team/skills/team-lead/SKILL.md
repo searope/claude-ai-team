@@ -7,7 +7,7 @@ description: >-
   and decides each next step, dispatches the stages, and stops for the user's
   decisions.
 argument-hint: "[description | issue number | feature-slug [direction]]"
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 allowed-tools:
   - Read
@@ -57,7 +57,7 @@ allowed-tools:
   - "PowerShell(git branch --list *)"
   - "PowerShell(gh issue view *)"
 metadata:
-  version: "13.3"
+  version: "13.5"
   role: "Principal Team Lead & Dynamic Orchestrator"
 ---
 

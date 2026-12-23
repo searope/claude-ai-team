@@ -3158,6 +3158,52 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(self.hook(dict(outside, agent_type=agent)), "", agent)
         self.assertEqual(self.hook({}), "")
 
+    def test_a_dispatched_stage_is_not_started_with_the_agent_tool(self):
+        # An agent started that way gets no skill. The session that starts it is none of the team's agents.
+        def start(tool, kind, **more):
+            return dict({"tool_name": tool, "tool_input": {"subagent_type": kind, "prompt": "Run Copy."},
+                         "cwd": os.path.join(self.root, "src"), "hook_event_name": "PreToolUse"}, **more)
+
+        for kind in model.PIPELINE_AGENTS:
+            self.assertEqual(self.hook(start("Agent", kind)), "deny", kind)
+        self.assertEqual(self.hook(start("Task", model.AGENT_AUTHOR)), "deny")      # the tool's older name
+        # Claude Code finds an agent type whatever its capitals and separators
+        for kind in ("AI-Team:AI-Team-Author", "ai-team:ai_team_author", " ai-team:AI Team  Author "):
+            self.assertEqual(self.hook(start("Agent", kind)), "deny", kind)
+        self.assertEqual(self.hook(start("Agent", model.AGENT_AUTHOR, agent_type="general-purpose")), "deny")
+        for kind in ("general-purpose", "Explore", model.bare(model.AGENT_AUTHOR), "other:ai-team-author", "", None, 7):
+            self.assertEqual(self.hook(start("Agent", kind)), "", kind)
+        self.assertEqual(self.hook({"tool_name": "Agent", "tool_input": "text", "cwd": self.root}), "")
+        skill = {"tool_name": "Skill", "tool_input": {"skill": model.qualified("copywriter")}, "cwd": self.root}
+        self.assertEqual(self.hook(skill), "")
+        guard.clear_active(self.root)
+        for kind in model.PIPELINE_AGENTS:      # no stage is dispatched, as in the README's live check
+            self.assertEqual(self.hook(start("Agent", kind)), "", kind)
+
+    def test_the_refused_start_says_how_a_stage_is_started(self):
+        reason = guard.decide({"tool_name": "Agent", "tool_input": {"subagent_type": model.AGENT_BUILDER},
+                               "cwd": self.root}, None)
+        for words in ("Blocked by the AI team guard", "7. Testing", "If you run the pipeline", "`Skill` tool",
+                      model.qualified("test-engineer"), "If you do not"):
+            self.assertIn(words, reason)
+
+    def test_a_damaged_dispatch_file_counts_as_none(self):
+        path = os.path.join(self.root, *model.ACTIVE_DISPATCH.split("/"))
+        start = {"tool_name": "Agent", "tool_input": {"subagent_type": model.AGENT_AUTHOR}, "cwd": self.root}
+        write = {"tool_name": "Write", "tool_input": {"file_path": os.path.join(self.root, "tests", "test_a.py")},
+                 "cwd": self.root}
+        for text in ("", "{", "[]", "null", "7", '"x"', "{}", '{"created": null}', '{"created": "soon"}'):
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            self.assertIsNone(guard.read_active(self.root), text)
+            self.assertIsNone(guard.decide(start, None), text)
+            self.assertIn("no stage is dispatched", guard.decide(write, model.AGENT_BUILDER), text)
+        for stage in (None, [7], 99):       # a dispatch all the same, though it names no stage the tool has
+            guard.write_active(self.root, {"stage": stage, "created": time.time()})
+            reason = guard.decide(start, None)
+            self.assertIn("a stage is dispatched", reason, stage)
+            self.assertIn("the dispatch's `skill`", reason, stage)
+
     def test_the_hook_denies_before_claude_code_stops_waiting_for_it(self):
         # Claude Code lets a call through when its hook runs out of time.
         with open(os.path.join(PluginTests.PLUGIN_ROOT, "hooks", "hooks.json"), encoding="utf-8") as fh:
@@ -3187,6 +3233,10 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(self.hook(dict(event, agent_type=model.AGENT_AUTHOR), script), "deny")
             self.assertEqual(self.hook(dict(event, agent_type="general-purpose"), script), "")
             self.assertEqual(self.hook(event, script), "")
+            start = {"tool_name": "Agent", "tool_input": {"subagent_type": model.AGENT_AUTHOR}, "cwd": self.root}
+            self.assertEqual(self.hook(start, script), "deny")
+            start["tool_input"]["subagent_type"] = "general-purpose"
+            self.assertEqual(self.hook(start, script), "")
 
 
 class PluginTests(unittest.TestCase):
@@ -3280,7 +3330,7 @@ class PluginTests(unittest.TestCase):
         self.assertIn("2 times", said(lambda groups: groups.append(groups[0])))
         self.assertIn("--agent", said(lambda groups: groups[0]["hooks"][0].update(
             command=groups[0]["hooks"][0]["command"] + " --agent x")))
-        self.assertIn("Bash, PowerShell", said(lambda groups: groups[0].update(
+        self.assertIn("Bash, PowerShell, Agent, Task", said(lambda groups: groups[0].update(
             matcher="Read|Grep|Write|Edit|MultiEdit|NotebookEdit")))
 
 

@@ -5,13 +5,13 @@ description: >-
   same arguments, and does nothing else.
 argument-hint: "[description | issue number | feature-slug [direction]]"
 # the same model as team-lead, so that the session is not loaded on two models for one start
-model: claude-opus-5-5
+model: claude-opus-5-6
 effort: medium
 disable-model-invocation: true
 allowed-tools:
   - "Skill(ai-team:team-lead)"
 metadata:
-  version: "1.0"
+  version: "1.1"
 ---
 
 # The short name of team-lead
