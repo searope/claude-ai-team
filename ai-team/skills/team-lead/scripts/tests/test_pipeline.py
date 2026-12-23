@@ -187,6 +187,7 @@ class PipelineTests(unittest.TestCase):
     def test_happy_path_to_ready(self):
         out = self.run_design(ui=True)
         text = out["dispatch"]["text"]
+        self.assertEqual((out["dispatch"]["tool"], out["dispatch"]["skill"]), ("Skill", "ai-team:software-engineer"))
         self.assertIn("Stage: 5. Coding", text)
         self.assertIn(f"docs/adr/{SLUG}-adr.md", text)
         self.assertEqual(self.inputs(out)[-1], f".ai-team/scratchpad/{SLUG}-notes-for-dev.md")

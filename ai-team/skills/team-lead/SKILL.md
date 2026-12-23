@@ -361,7 +361,8 @@ Every command returns an `action`. Do what its `type` says:
   first: `action.say`, and on the first stage of a feature in a project that
   has a lighter lane, the lane and the condition that decided it. Then invoke
   `dispatch.skill` with the `Skill` tool, with `dispatch.text` as its arguments,
-  exactly as given.
+  exactly as given. A fork starts this way too: an agent started with the
+  `Agent` tool gets no skill and cannot load one.
   - **A stage that runs in this conversation** (Discovery) is a dialogue with
     the user and may take several turns. First tell the user anything from
     setup they have not heard yet. It has the request from this conversation:

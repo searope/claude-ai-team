@@ -552,8 +552,11 @@ What it costs, and what it does not show:
   agent type of the trial's plugin, and the guard refused each probe. With `team-lead` 13.2, all the stages in
   place with `--stage-model sonnet` took nine minutes and cost $3.54 with its probe, with no route back. What its
   logs showed was changed in the texts, and a second run took ten minutes and cost $3.55. One of those changes
-  worked only in part: the stages opened 21 of the 35 notes on their `Inputs` lines, after 16 in the first run,
-  and Coding, Infra and Testing still pass over most of them.
+  worked only in part: the stages opened 21 of the 35 notes on their `Inputs` lines, after 16 in the first run.
+  With 13.3 the tool puts the notes for a stage into one file, and in a run of nine minutes and $3.46 all eight
+  agents opened theirs. The feature came through with no route back, but the run failed one of its checks:
+  `team-lead` started Copy and UI/UX with the `Agent` tool and not as skills. The tool's output names the `Skill`
+  tool since then, and no run has been made with that.
 - **One run is one sample.** The stages are model runs, so two runs differ. A pass shows that the workflow can
   go through, not that it always does.
 - **What is left out.** A push of a feature's branch and a pull request; a merge conflict with the base branch;

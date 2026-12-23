@@ -1065,7 +1065,8 @@ def perform_dispatch(ctx: Ctx, action: Dict[str, Any], direction: Optional[str],
                                    f"outside its area will not be checked this time.")
     else:
         guard.clear_active(ctx.root)
-    out["dispatch"] = {"stage": number, "label": st.label, "skill": model.qualified(st.skill),
+    # `tool`: "fork" alone was read as the Agent tool, whose agent gets neither the skill nor a way to load it
+    out["dispatch"] = {"stage": number, "label": st.label, "tool": "Skill", "skill": model.qualified(st.skill),
                        "runs_in": action["runs_in"], "text": text, "say": action["say"], "snapshot": snap}
 
 
